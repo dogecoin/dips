@@ -1,0 +1,186 @@
+<pre>
+  DIP: (unassigned, do not self-assign; editor will number)
+  Layer: Consensus (soft fork)
+  Title: OP_CHECKSIGPQVERIFY
+  Author: xanimo <bluezr@dogecoin.com>
+  Comments-URI: https://github.com/dogecoin/dogecoin/discussions/4123
+  Status: Draft
+  Type: Standards Track
+  Created: 2026-12-06
+  License: BSD-2-Clause
+  Requires: (none)
+  Replaces: (none)
+</pre>
+
+Draft for discussion. This specifies an opcode that verifies a post-quantum signature over a spend, so that an output can be locked to an ML-DSA-44 or SLH-DSA-SHA2-128s key in place of an ECDSA key. The parts the verifier does not depend on are specified in full. The signature digest is given as two alternatives with one preferred, and the output form and activation are open and listed as such at the end.
+
+== Abstract ==
+
+<code>OP_CHECKSIGPQVERIFY</code> redefines <code>OP_NOP9</code> (0xb8). It reads a 33-byte key commitment from the top of the stack, which is an algorithm byte followed by the SHA256 of a public key, then the public key and a signature beneath it, and fails the script unless the key matches the commitment and the signature verifies over the spend. The stack is left as it was. A commitment the node does not recognise passes, so a later soft fork can define it.
+
+== Motivation ==
+
+Every Dogecoin output is spent with a secp256k1 signature, which Shor's algorithm breaks. A commitment published in an <code>OP_RETURN</code> records that a post-quantum signature existed and enforces nothing: the coin still moves on the ECDSA key alone. This opcode is the consensus check that lets an output require the post-quantum signature.
+
+== Specification ==
+
+=== The opcode ===
+
+Where the rule is not active, <code>OP_CHECKSIGPQVERIFY</code> is <code>OP_NOP9</code>.
+
+Where it is active, execution is:
+
+# If the stack is empty, fail.
+# Let <code>commitment</code> be the top stack item.
+# If <code>commitment</code> is empty, fail.
+# If <code>commitment</code> is not 33 bytes, or its first byte is not an accepted algorithm, the opcode succeeds and nothing else is checked.
+# Otherwise take the algorithm's public key size P and signature size S from the table below. Let p = ceil(P / 520) and s = ceil((S + 1) / 520). If the stack holds fewer than 1 + p + s items, fail.
+# The p items beneath the commitment are the public key and the s items beneath those are the signature with its hash-type byte, each in order from the deepest. Every item is exactly 520 bytes except the last of each run, which is the remainder. Any other size fails.
+# If SHA256 of the public key is not bytes 1 to 32 of <code>commitment</code>, fail.
+# Let the hash type be the last byte of the signature run. If it is not one of 0x01, 0x02, 0x03, 0x81, 0x82, 0x83, fail.
+# Compute the digest of the spend for that hash type, with the script code running from the last executed <code>OP_CODESEPARATOR</code>. If the digest is undefined, fail.
+# Verify the first S bytes of the signature run against the public key and the digest as the algorithm specifies below. If verification fails, fail.
+
+No item is removed from the stack.
+
+=== Algorithms ===
+
+<pre>
+byte  algorithm            public key  signature  sigops  accepted
+0x01  Falcon-512           897         666        1       regtest only
+0x02  SLH-DSA-SHA2-128s    32          7856       20      yes
+0x03  ML-DSA-44            1312        2420       3       yes
+</pre>
+
+ML-DSA-44 is FIPS 204 and SLH-DSA-SHA2-128s is FIPS 205, each in its pure (not pre-hashed) form. Both are verified with the context string <code>dogecoin-checksigpq-v1</code>, which is 22 ASCII bytes, and the 32-byte digest as the message.
+
+Falcon-512 has no context parameter. Its message is the byte 0x00, the byte 0x16, the 22 bytes of the context string and then the 32-byte digest, which is the framing FIPS 204 and FIPS 205 apply to their own message. Only the padded 666-byte signature encoding is accepted. Falcon-512 is accepted on regtest only while FIPS 206 is a draft.
+
+The hash-type byte is always present. There is no default: 0x00 is not a hash type.
+
+=== The digest ===
+
+Two digests are implemented. The first is preferred and one of them is to be chosen before this leaves Draft.
+
+==== Alternative A: tagged digest after BIP341 ====
+
+All hashes are single SHA256. <code>ser(x)</code> is the consensus serialisation of x, and a script serialises as its compact-size length followed by its bytes.
+
+The digest is SHA256 of the concatenation of:
+
+# SHA256("DogecoinPQSighash") twice
+# 0x00 (epoch)
+# the hash type (1 byte)
+# the transaction version (4 bytes, little endian)
+# the lock time (4 bytes, little endian)
+# unless <code>ANYONECANPAY</code>: SHA256 of every input's outpoint, SHA256 of every spent output's amount (8 bytes each), SHA256 of every spent output's scriptPubKey serialised as a script, SHA256 of every input's sequence
+# if the output type is <code>ALL</code>: SHA256 of every output
+# 0x00 (spend type)
+# if <code>ANYONECANPAY</code>: this input's outpoint, the spent output (amount then script) and the sequence. Otherwise the input index (4 bytes, little endian)
+# if the output type is <code>SINGLE</code>: SHA256 of the output at the input's index. The digest is undefined if there is no such output
+# SHA256 of the script code serialised as a script
+
+The output type is the hash type with bit 0x80 cleared. This differs from BIP341 in the tag, in appending the script code hash where BIP342 appends its extension, and in having no annex, leaf version or code separator position.
+
+A verifier needs every output the transaction spends.
+
+==== Alternative B: BIP143 ====
+
+The digest is BIP143's, with the script code and the amount of the output being spent. It commits to that one amount only, and with <code>SINGLE</code> and no output at the input's index it hashes a zero outputs hash where alternative A is undefined.
+
+=== Signature operations ===
+
+Each <code>OP_CHECKSIGPQVERIFY</code> counts toward the existing signature operation limits. It counts as the weight in the table when the push before it is a 33-byte commitment naming that algorithm, and as 20 otherwise. It is counted in a scriptPubKey where the output is created and where it is spent, and in a P2SH redeem script where it is spent.
+
+=== Standardness ===
+
+These are relay policy and not consensus.
+
+A spend of a commitment that is not accepted is not relayed (<code>SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PQ</code>).
+
+The standard redeem script for an accepted commitment is the commitment push, <code>OP_CHECKSIGPQVERIFY</code>, then <code>OP_2DROP</code> repeated to clear the 1 + p + s items with one <code>OP_DROP</code> if that count is odd, then <code>OP_1</code>. That is 39 bytes for Falcon-512, 45 for SLH-DSA and 41 for ML-DSA. A P2SH input whose scriptSig is push only and ends in exactly that script may be up to 8100 bytes where other inputs may be 1650.
+
+== Rationale ==
+
+The commitment is a hash so that the public key stays off the chain until the output is spent, and it carries the algorithm so that the algorithm is part of the script the signature covers.
+
+An unrecognised commitment succeeds so that adding an algorithm tightens the rules and is a soft fork. BIP342 does the same for unknown public key types. The consequence is that an output locked to an algorithm the chain does not accept can be spent in a block without a signature, so wallets must not create one.
+
+Leaving the stack as it was is what makes the opcode a valid redefinition of a NOP. It also lets one script check two signatures in turn. SLH-DSA with Falcon-512 spends in a 9596-byte scriptSig. SLH-DSA with ML-DSA-44 needs 11780, which is over the 10000-byte script size limit, so that pair cannot be carried in a scriptSig.
+
+The key and signature are cut at fixed positions so that the same bytes cannot be pushed in a different arrangement, since scriptSig bytes are part of the transaction id.
+
+The context string separates these signatures from any other use of the same key, and its version suffix separates them from a later revision of this rule.
+
+== Test vectors ==
+
+Alternative A, for a transaction of version 1 and lock time 0, signed at input 0.
+
+<pre>
+input 0   outpoint 0000000000000000000000000000000000000000000000000000000000000001:0  sequence ffffffff
+input 1   outpoint 0000000000000000000000000000000000000000000000000000000000000002:1  sequence fffffffe
+output 0  100000000  script 51
+output 1  200000000  script 52
+spent 0   500000000  script a91468f59a99cd674ae62426ae3c45afe7516b13153e87
+spent 1   700000000  script 51
+script code 21021111111111111111111111111111111111111111111111111111111111111111b86d6d6d6d6d6d6d6d6d51
+
+hash type  digest
+01         1623b05dcf045234515d43227a127436a1764d48b4c2fa02a2ca3f0bd640af1a
+02         d71aa94637d964197124fa64bdba58582f67c61187a881a3d8518a08da02d8cd
+03         ecd7a6cbc0fba6e31b7f366838bef5004b9145a906b1053b9ae12c8d9cb2fd44
+81         8cfee54291d5d8499b8f7c33ae3febfb131f010ccb3ca781e307eace06e63259
+82         53231aef6141e021fd28163fdac7c1cddc5d9dbd9328d3ee65b60b2521acc73f
+83         7502bdf5aaecb8cec3faec0bdc7b6a6f7d20ef81471c3a047712f79744ebabc7
+</pre>
+
+Outpoint hashes are shown as transaction ids and serialise byte-reversed. The reference branch pins these six values in <code>digest_vectors</code>, and a separate implementation written from the list above produces the same six.
+
+A one-input, one-output P2SH spend measures 1702 bytes for Falcon-512, 3886 for ML-DSA-44 and 8069 for SLH-DSA, with scriptSigs of 1615, 3799 and 7982.
+
+== Backwards compatibility ==
+
+A node that does not enforce the rule sees <code>OP_NOP9</code> and accepts every block an enforcing node accepts. It does not relay or mine spends of these outputs under default policy, since it discourages upgradable NOPs. Every block file of a synced mainnet node to height 6484136 was scanned and <code>OP_NOP9</code> appears as an opcode in no input or output script, which does not cover the redeem script of an unspent P2SH output.
+
+== Reference implementation ==
+
+<pre>
+https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341   b74465b06c   alternative A
+https://github.com/xanimo/dogecoin/tree/pqc-opcode          3dd8aa7442   alternative B
+</pre>
+
+The three verifiers are PQClean's, with SLH-DSA patched from the round 3 SPHINCS+ code to FIPS 205. Falcon-512 is checked against the round 3 submission's known-answer tests and the other two against the NIST ACVP vectors.
+
+<code>checksigpq_tests</code> is 17 cases on the first branch and 15 on the second, and <code>checksigpq_chain_tests</code> is 6 on each. The functional tests <code>checksigpq.py</code>, <code>checksigpq-activation.py</code>, <code>checksigpq-signalling.py</code> and <code>checksigpq-falcon.py</code> pass on both. An independent build and regtest run of both branches at earlier heads is recorded in the discussion.
+
+== What this document does not yet specify ==
+
+The output form. The reference branches wrap the redeem script in P2SH, whose 160-bit hash is weaker than the signatures. A bare scriptPubKey binds with the full commitment and is nonstandard today, and P2WSH needs segwit. Whether a bare output's check is counted where it is created is part of that.
+
+Activation. The branches enforce from a configured height or once a threshold of blocks in a window set a version bit, with no period between the threshold and enforcement, and created blocks set the bit by default. Only regtest configures either. The bit, the heights, the default and a lock-in period are undecided.
+
+Keys. There is no wallet support and no derivation scheme. None of the three algorithms has public child key derivation.
+
+A signature cache. Each signature is verified again when its block connects.
+
+== Open questions for discussion ==
+
+Which digest.
+
+Whether Falcon-512 is accepted outside regtest once FIPS 206 is final.
+
+Whether a parameter set above security category 2 is wanted. ML-DSA-87 fits a scriptSig, and no SLH-DSA parameter set above 128s does.
+
+Whether a two-signature spend should have a standard template, given that only the pairing with Falcon-512 fits.
+
+== References ==
+
+* FIPS 204, Module-Lattice-Based Digital Signature Standard
+* FIPS 205, Stateless Hash-Based Digital Signature Standard
+* BIP143, Transaction Signature Verification for Version 0 Witness Program
+* BIP341, Taproot: SegWit version 1 spending rules
+* BIP342, Validation of Taproot Scripts
+
+== Copyright ==
+
+This document is licensed under the 2-clause BSD license.
