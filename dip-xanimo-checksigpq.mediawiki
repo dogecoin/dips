@@ -90,7 +90,9 @@ The digest is BIP143's, with the script code and the amount of the output being 
 
 === Signature operations ===
 
-Each <code>OP_CHECKSIGPQVERIFY</code> counts toward the existing signature operation limits. It counts as the weight in the table when the push before it is a 33-byte commitment naming that algorithm, and as 20 otherwise. It is counted in a scriptPubKey where the output is created and where it is spent, and in a P2SH redeem script where it is spent.
+Each <code>OP_CHECKSIGPQVERIFY</code> counts toward the existing signature operation limits. The count is read from the script's bytes without executing it, as the count for <code>OP_CHECKMULTISIG</code> reads the <code>OP_N</code> before it: when the opcode immediately before is a push of 33 bytes whose first byte names an algorithm in the table, the opcode counts as that algorithm's weight, and otherwise as 20.
+
+Scripts are counted where the existing rules count them, which is a scriptPubKey in the transaction that creates it and a P2SH redeem script in the transaction that spends it. The reference branches also count a scriptPubKey where it is spent.
 
 === Standardness ===
 
@@ -107,6 +109,14 @@ The commitment is a hash so that the public key stays off the chain until the ou
 An unrecognised commitment succeeds so that adding an algorithm tightens the rules and is a soft fork. BIP342 does the same for unknown public key types. The consequence is that an output locked to an algorithm the chain does not accept can be spent in a block without a signature, so wallets must not create one.
 
 Leaving the stack as it was is what makes the opcode a valid redefinition of a NOP. It also lets one script check two signatures in turn. SLH-DSA with Falcon-512 spends in a 9596-byte scriptSig. SLH-DSA with ML-DSA-44 needs 11780, which is over the 10000-byte script size limit, so that pair cannot be carried in a scriptSig.
+
+A node cannot refuse to relay the creation of an output locked to an algorithm it does not accept when the output is P2SH, since the commitment is not visible until the spend. It could for a bare scriptPubKey.
+
+The weight cannot be understated. A push immediately before the opcode is the top stack item when the opcode runs, so the commitment that is counted is the commitment that selects the verifier, and any other arrangement counts as the heaviest.
+
+The script code runs from the last executed <code>OP_CODESEPARATOR</code>, as in BIP143. Alternative A does not commit to the separator's position as BIP342 does. The hash of the script code covers every byte after the separator, and the output's script hash covers the whole script, so a signature cannot be moved to a different script. It can be valid at two separators of one script if what follows them is byte for byte the same.
+
+Alternative A is preferred because it commits to every spent output's amount and script. BIP143 commits to the amount of the input being signed only, so a signer that cannot see the chain can be told false amounts for the other inputs and sign away more in fees than it was shown. An offline signer holding long-term funds is the case this opcode is for. The cost is that alternative A is a new construction where BIP143 is already implemented and tested in this codebase.
 
 The key and signature are cut at fixed positions so that the same bytes cannot be pushed in a different arrangement, since scriptSig bytes are part of the transaction id.
 
@@ -155,7 +165,7 @@ The three verifiers are PQClean's, with SLH-DSA patched from the round 3 SPHINCS
 
 == What this document does not yet specify ==
 
-The output form. The reference branches wrap the redeem script in P2SH, whose 160-bit hash is weaker than the signatures. A bare scriptPubKey binds with the full commitment and is nonstandard today, and P2WSH needs segwit. Whether a bare output's check is counted where it is created is part of that.
+The output form. The reference branches wrap the redeem script in P2SH, whose 160-bit hash is weaker than the signatures. A bare scriptPubKey binds with the full commitment and is nonstandard today, and P2WSH needs segwit. A bare output's check is counted twice under the rule above, where it is created and where it is spent, and whether a standard bare form should be charged at creation is part of that.
 
 Activation. The branches enforce from a configured height or once a threshold of blocks in a window set a version bit, with no period between the threshold and enforcement, and created blocks set the bit by default. Only regtest configures either. The bit, the heights, the default and a lock-in period are undecided.
 
@@ -170,6 +180,8 @@ Which digest.
 Whether Falcon-512 is accepted outside regtest once FIPS 206 is final.
 
 Whether a parameter set above security category 2 is wanted. ML-DSA-87 fits a scriptSig, and no SLH-DSA parameter set above 128s does.
+
+Whether <code>OP_CODESEPARATOR</code> should fail a script that also runs this opcode. The standard redeem script does not use it.
 
 Whether a two-signature spend should have a standard template, given that only the pairing with Falcon-512 fits.
 
