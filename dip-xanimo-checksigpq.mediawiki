@@ -155,23 +155,23 @@ A node that does not enforce the rule sees <code>OP_NOP9</code> and accepts ever
 == Reference implementation ==
 
 <pre>
-https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341   b74465b06c   alternative A
-https://github.com/xanimo/dogecoin/tree/pqc-opcode          3dd8aa7442   alternative B
+https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341            d005db065d   alternative A
+https://github.com/xanimo/dogecoin/tree/pqc-opcode                   e3e8517150   alternative B
+https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-bare       4413e1c7c3   alternative A with a bare output type
+https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-inhouse    40d4aeb162   the bare branch with its own verifiers
 </pre>
 
-The three verifiers are PQClean's, with SLH-DSA patched from the round 3 SPHINCS+ code to FIPS 205. Falcon-512 is checked against the round 3 submission's known-answer tests and the other two against the NIST ACVP vectors.
+The three verifiers are PQClean's, with SLH-DSA patched from the round 3 SPHINCS+ code to FIPS 205. Falcon-512 is checked against the round 3 submission's known-answer tests and the other two against the NIST ACVP vectors. <code>pqc-opcode-bip341-inhouse</code> replaces all three with code written for this tree and removes PQClean. It also takes a fourth commitment byte, 0x04, for SHRINCS on regtest, which this document does not specify.
 
-<code>checksigpq_tests</code> is 17 cases on the first branch and 15 on the second, and <code>checksigpq_chain_tests</code> is 6 on each. The functional tests <code>checksigpq.py</code>, <code>checksigpq-activation.py</code>, <code>checksigpq-signalling.py</code> and <code>checksigpq-falcon.py</code> pass on both. An independent build and regtest run of both branches at earlier heads is recorded in the discussion.
+<code>checksigpq_tests</code> is 18 cases on the first branch and 16 on the second, and <code>checksigpq_chain_tests</code> is 6 on each. The functional tests <code>checksigpq.py</code>, <code>checksigpq-activation.py</code>, <code>checksigpq-signalling.py</code> and <code>checksigpq-falcon.py</code> pass on both. An independent build and regtest run of both branches at earlier heads is recorded in the discussion.
 
 == What this document does not yet specify ==
 
-The output form. The reference branches wrap the redeem script in P2SH, whose 160-bit hash is weaker than the signatures. A bare scriptPubKey binds with the full commitment and is nonstandard today, and P2WSH needs segwit. A bare output's check is counted twice under the rule above, where it is created and where it is spent, and whether a standard bare form should be charged at creation is part of that.
+The output form. The reference branches wrap the redeem script in P2SH, whose 160-bit hash is weaker than the signatures. A bare scriptPubKey binds with the full commitment and is nonstandard today, and P2WSH needs segwit. A bare output's check is counted twice under the rule above, where it is created and where it is spent, and whether a standard bare form should be charged at creation is part of that. <code>pqc-opcode-bip341-bare</code> carries a bare form, which is standard once the opcode is enforced and is counted where it is spent and not where it is created.
 
 Activation. The branches enforce from a configured height or once a threshold of blocks in a window set a version bit, with no period between the threshold and enforcement, and created blocks set the bit by default. Only regtest configures either. The bit, the heights, the default and a lock-in period are undecided.
 
-Keys. There is no wallet support and no derivation scheme. None of the three algorithms has public child key derivation.
-
-A signature cache. Each signature is verified again when its block connects.
+Keys. The branches make a key with the <code>pqkeygen</code> RPC and sign with <code>pqsignrawtransaction</code>. The wallet does not hold these keys and there is no derivation scheme. None of the three algorithms has public child key derivation.
 
 == Open questions for discussion ==
 
