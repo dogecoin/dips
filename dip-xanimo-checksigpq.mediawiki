@@ -88,11 +88,17 @@ A verifier needs every output the transaction spends.
 
 The digest is BIP143's, with the script code and the amount of the output being spent. It commits to that one amount only, and with <code>SINGLE</code> and no output at the input's index it hashes a zero outputs hash where alternative A is undefined.
 
+=== The output ===
+
+The script that locks an output to a key is the commitment push, <code>OP_CHECKSIGPQVERIFY</code>, then <code>OP_2DROP</code> repeated to clear the 1 + p + s items with one <code>OP_DROP</code> if that count is odd, then <code>OP_1</code>. That is 39 bytes for Falcon-512, 45 for SLH-DSA and 41 for ML-DSA.
+
+The script is the scriptPubKey, and the scriptSig that spends it is the pushes of the signature and the public key. The same script is permitted as a P2SH redeem script and that form is not recommended, since its 160-bit hash is weaker than the signatures. P2WSH would bind the script by 256 bits and needs segwit.
+
 === Signature operations ===
 
 Each <code>OP_CHECKSIGPQVERIFY</code> counts toward the existing signature operation limits. The count is read from the script's bytes without executing it, as the count for <code>OP_CHECKMULTISIG</code> reads the <code>OP_N</code> before it: when the opcode immediately before is a push of 33 bytes whose first byte names an algorithm in the table, the opcode counts as that algorithm's weight, and otherwise as 20.
 
-Scripts are counted where the existing rules count them, which is a scriptPubKey in the transaction that creates it and a P2SH redeem script in the transaction that spends it. The reference branches also count a scriptPubKey where it is spent.
+A scriptSig is counted in the transaction that carries it and a P2SH redeem script in the transaction that spends it, as the existing rules count them. A scriptPubKey's <code>OP_CHECKSIGPQVERIFY</code> is counted in the transaction that spends the output and not in the one that creates it. Its other signature operations are counted where it is created, as now.
 
 === Standardness ===
 
@@ -100,7 +106,7 @@ These are relay policy and not consensus.
 
 A spend of a commitment that is not accepted is not relayed (<code>SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PQ</code>).
 
-The standard redeem script for an accepted commitment is the commitment push, <code>OP_CHECKSIGPQVERIFY</code>, then <code>OP_2DROP</code> repeated to clear the 1 + p + s items with one <code>OP_DROP</code> if that count is odd, then <code>OP_1</code>. That is 39 bytes for Falcon-512, 45 for SLH-DSA and 41 for ML-DSA. A P2SH input whose scriptSig is push only and ends in exactly that script may be up to 8100 bytes where other inputs may be 1650.
+The script above is a standard scriptPubKey once the opcode is enforced, and for Falcon-512 only where Falcon-512 is accepted, since before then anyone can spend the output. An input that spends it, or a P2SH input whose scriptSig is push only and ends in exactly that script, may have a scriptSig of up to 8100 bytes where other inputs may be 1650.
 
 == Rationale ==
 
@@ -110,7 +116,9 @@ An unrecognised commitment succeeds so that adding an algorithm tightens the rul
 
 Leaving the stack as it was is what makes the opcode a valid redefinition of a NOP. It also lets one script check two signatures in turn. SLH-DSA with Falcon-512 spends in a 9596-byte scriptSig. SLH-DSA with ML-DSA-44 needs 11780, which is over the 10000-byte script size limit, so that pair cannot be carried in a scriptSig.
 
-A node cannot refuse to relay the creation of an output locked to an algorithm it does not accept when the output is P2SH, since the commitment is not visible until the spend. It could for a bare scriptPubKey.
+A node cannot refuse to relay the creation of an output locked to an algorithm it does not accept when the output is P2SH, since the commitment is not visible until the spend. It does for the bare form.
+
+The bare form binds the key by the 256-bit commitment and nothing weaker. Its check is counted where it is spent because that is the block whose validation runs the verifier.
 
 The weight cannot be understated. A push immediately before the opcode is the top stack item when the opcode runs, so the commitment that is counted is the commitment that selects the verifier, and any other arrangement counts as the heaviest.
 
@@ -148,7 +156,7 @@ hash type  digest
 
 Outpoint hashes are shown as transaction ids and serialise byte-reversed. The reference branch pins these six values in <code>digest_vectors</code>, and a separate implementation written from the list above produces the same six.
 
-A one-input, one-output P2SH spend measures 1702 bytes for Falcon-512, 3886 for ML-DSA-44 and 8069 for SLH-DSA, with scriptSigs of 1615, 3799 and 7982.
+A one-input, one-output spend of the bare form measures 1662 bytes for Falcon-512, 3844 for ML-DSA-44 and 8023 for SLH-DSA. The P2SH form measures 1702, 3886 and 8069, with scriptSigs of 1615, 3799 and 7982.
 
 == Backwards compatibility ==
 
@@ -165,11 +173,9 @@ https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-inhouse    50ddfbcfa3 
 
 The three verifiers are PQClean's, with SLH-DSA patched from the round 3 SPHINCS+ code to FIPS 205. Falcon-512 is checked against the round 3 submission's known-answer tests and the other two against the NIST ACVP vectors. <code>pqc-opcode-bip341-inhouse</code> replaces all three with code written for this tree and removes PQClean. It also takes a fourth commitment byte, 0x04, for SHRINCS on regtest, which this document does not specify.
 
-<code>checksigpq_tests</code> is 18 cases on the first branch and 16 on the second, and <code>checksigpq_chain_tests</code> is 6 on each. The functional tests <code>checksigpq.py</code>, <code>checksigpq-activation.py</code>, <code>checksigpq-signalling.py</code> and <code>checksigpq-falcon.py</code> pass on both. An independent build and regtest run of both branches at earlier heads is recorded in the discussion.
+<code>checksigpq_tests</code> is 18 cases on the first branch and 16 on the second, and <code>checksigpq_chain_tests</code> is 6 on each. The functional tests <code>checksigpq.py</code>, <code>checksigpq-activation.py</code>, <code>checksigpq-signalling.py</code> and <code>checksigpq-falcon.py</code> pass on both. An independent build and regtest run of both branches at earlier heads is recorded in the discussion. Those two branches predate the bare form: the script is not standard as a scriptPubKey there, and its check is counted where the output is created as well as where it is spent.
 
 == What this document does not yet specify ==
-
-The output form. The reference branches wrap the redeem script in P2SH, whose 160-bit hash is weaker than the signatures. A bare scriptPubKey binds with the full commitment and is nonstandard today, and P2WSH needs segwit. A bare output's check is counted twice under the rule above, where it is created and where it is spent, and whether a standard bare form should be charged at creation is part of that. <code>pqc-opcode-bip341-bare</code> carries a bare form, which is standard once the opcode is enforced and is counted where it is spent and not where it is created.
 
 Activation. The branches enforce from a configured height or once a threshold of blocks in a window set a version bit, with no period between the threshold and enforcement, and created blocks set the bit by default. Only regtest configures either. The bit, the heights, the default and a lock-in period are undecided.
 
