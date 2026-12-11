@@ -12,7 +12,7 @@
   Replaces: (none)
 </pre>
 
-Draft for discussion. This specifies an opcode that verifies a post-quantum signature over a spend, so that an output can be locked to an ML-DSA-44 or SLH-DSA-SHA2-128s key in place of an ECDSA key. The parts the verifier does not depend on are specified in full. The signature digest is given as two alternatives with one preferred, and the output form and activation are open and listed as such at the end.
+Draft for discussion. This specifies an opcode that verifies a post-quantum signature over a spend, so that an output can be locked to an ML-DSA-44 or SLH-DSA-SHA2-128s key in place of an ECDSA key. The parts the verifier does not depend on are specified in full. Activation is open and listed as such at the end.
 
 == Abstract ==
 
@@ -60,10 +60,6 @@ The hash-type byte is always present. There is no default: 0x00 is not a hash ty
 
 === The digest ===
 
-Two digests are implemented. The first is preferred and one of them is to be chosen before this leaves Draft.
-
-==== Alternative A: tagged digest after BIP341 ====
-
 All hashes are single SHA256. <code>ser(x)</code> is the consensus serialisation of x, and a script serialises as its compact-size length followed by its bytes.
 
 The digest is SHA256 of the concatenation of:
@@ -83,10 +79,6 @@ The digest is SHA256 of the concatenation of:
 The output type is the hash type with bit 0x80 cleared. This differs from BIP341 in the tag, in appending the script code hash where BIP342 appends its extension, and in having no annex, leaf version or code separator position.
 
 A verifier needs every output the transaction spends.
-
-==== Alternative B: BIP143 ====
-
-The digest is BIP143's, with the script code and the amount of the output being spent. It commits to that one amount only, and with <code>SINGLE</code> and no output at the input's index it hashes a zero outputs hash where alternative A is undefined.
 
 === The output ===
 
@@ -122,9 +114,11 @@ The bare form binds the key by the 256-bit commitment and nothing weaker. Its ch
 
 The weight cannot be understated. A push immediately before the opcode is the top stack item when the opcode runs, so the commitment that is counted is the commitment that selects the verifier, and any other arrangement counts as the heaviest.
 
-The script code runs from the last executed <code>OP_CODESEPARATOR</code>, as in BIP143. Alternative A does not commit to the separator's position as BIP342 does. The hash of the script code covers every byte after the separator, and the output's script hash covers the whole script, so a signature cannot be moved to a different script. It can be valid at two separators of one script if what follows them is byte for byte the same.
+The script code runs from the last executed <code>OP_CODESEPARATOR</code>, as in BIP143. The digest does not commit to the separator's position as BIP342 does. The hash of the script code covers every byte after the separator, and the output's script hash covers the whole script, so a signature cannot be moved to a different script. It can be valid at two separators of one script if what follows them is byte for byte the same. <code>OP_CODESEPARATOR</code> is not forbidden in a script that runs this opcode, and the standard script does not use it.
 
-Alternative A is preferred because it commits to every spent output's amount and script. BIP143 commits to the amount of the input being signed only, so a signer that cannot see the chain can be told false amounts for the other inputs and sign away more in fees than it was shown. An offline signer holding long-term funds is the case this opcode is for. The cost is that alternative A is a new construction where BIP143 is already implemented and tested in this codebase.
+The digest follows BIP341 and not BIP143 because it commits to every spent output's amount and script. BIP143 commits to the amount of the input being signed only, so a signer that cannot see the chain can be told false amounts for the other inputs and sign away more in fees than it was shown. An offline signer holding long-term funds is the case this opcode is for. The cost is that it is a new construction where BIP143 is already implemented and tested in this codebase. With <code>SINGLE</code> and no output at the input's index BIP143 hashes a zero outputs hash where this digest is undefined. <code>pqc-opcode</code> implements the BIP143 digest for comparison.
+
+No parameter set above security category 2 is defined. ML-DSA-87 fits a scriptSig and no SLH-DSA parameter set above 128s does. A later soft fork can define another algorithm byte.
 
 The key and signature are cut at fixed positions so that the same bytes cannot be pushed in a different arrangement, since scriptSig bytes are part of the transaction id.
 
@@ -134,7 +128,7 @@ The signature is under the transaction's id. Each algorithm has one accepted sig
 
 == Test vectors ==
 
-Alternative A, for a transaction of version 1 and lock time 0, signed at input 0.
+For a transaction of version 1 and lock time 0, signed at input 0.
 
 <pre>
 input 0   outpoint 0000000000000000000000000000000000000000000000000000000000000001:0  sequence ffffffff
@@ -165,13 +159,13 @@ A node that does not enforce the rule sees <code>OP_NOP9</code> and accepts ever
 == Reference implementation ==
 
 <pre>
-https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341            d005db065d   alternative A
-https://github.com/xanimo/dogecoin/tree/pqc-opcode                   e3e8517150   alternative B
-https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-bare       4413e1c7c3   alternative A with a bare output type
-https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-inhouse    50ddfbcfa3   the bare branch with its own verifiers
+https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341            d005db065d   PQClean verifiers, P2SH form
+https://github.com/xanimo/dogecoin/tree/pqc-opcode                   e3e8517150   the BIP143 digest, not proposed
+https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-bare       4413e1c7c3   PQClean verifiers, bare output
+https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-inhouse    50ddfbcfa3   verifiers written for this tree, bare output
 </pre>
 
-The three verifiers are PQClean's, with SLH-DSA patched from the round 3 SPHINCS+ code to FIPS 205. Falcon-512 is checked against the round 3 submission's known-answer tests and the other two against the NIST ACVP vectors. <code>pqc-opcode-bip341-inhouse</code> replaces all three with code written for this tree and removes PQClean. It also takes a fourth commitment byte, 0x04, for SHRINCS on regtest, which this document does not specify.
+This document does not choose between two sets of verifiers. The first three branches use PQClean's, with SLH-DSA patched from the round 3 SPHINCS+ code to FIPS 205. Falcon-512 is checked against the round 3 submission's known-answer tests and the other two against the NIST ACVP vectors. <code>pqc-opcode-bip341-inhouse</code> replaces all three with code written for this tree and removes PQClean. Its verdicts on altered ML-DSA-44 and Falcon-512 signatures, keys and messages were recorded while each equalled PQClean's. It also takes a fourth commitment byte, 0x04, for SHRINCS on regtest, which this document does not specify.
 
 <code>checksigpq_tests</code> is 18 cases on the first branch and 16 on the second, and <code>checksigpq_chain_tests</code> is 6 on each. The functional tests <code>checksigpq.py</code>, <code>checksigpq-activation.py</code>, <code>checksigpq-signalling.py</code> and <code>checksigpq-falcon.py</code> pass on both. An independent build and regtest run of both branches at earlier heads is recorded in the discussion. Those two branches predate the bare form: the script is not standard as a scriptPubKey there, and its check is counted where the output is created as well as where it is spent.
 
@@ -183,13 +177,7 @@ Keys. The branches make a key with the <code>pqkeygen</code> RPC and sign with <
 
 == Open questions for discussion ==
 
-Which digest.
-
 Whether Falcon-512 is accepted outside regtest once FIPS 206 is final.
-
-Whether a parameter set above security category 2 is wanted. ML-DSA-87 fits a scriptSig, and no SLH-DSA parameter set above 128s does.
-
-Whether <code>OP_CODESEPARATOR</code> should fail a script that also runs this opcode. The standard redeem script does not use it.
 
 Whether a two-signature spend should have a standard template, given that only the pairing with Falcon-512 fits.
 
