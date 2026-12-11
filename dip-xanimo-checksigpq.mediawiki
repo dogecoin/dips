@@ -114,17 +114,17 @@ The bare form binds the key by the 256-bit commitment and nothing weaker. Its ch
 
 The weight cannot be understated. A push immediately before the opcode is the top stack item when the opcode runs, so the commitment that is counted is the commitment that selects the verifier, and any other arrangement counts as the heaviest.
 
-The script code runs from the last executed <code>OP_CODESEPARATOR</code>, as in BIP143. The digest does not commit to the separator's position as BIP342 does. The hash of the script code covers every byte after the separator, and the output's script hash covers the whole script, so a signature cannot be moved to a different script. It can be valid at two separators of one script if what follows them is byte for byte the same. <code>OP_CODESEPARATOR</code> is not forbidden in a script that runs this opcode, and the standard script does not use it.
+The script code runs from the last executed <code>OP_CODESEPARATOR</code>, as in BIP143. The digest does not commit to the separator's position as BIP342 does. The hash of the script code covers every byte after the separator, and the output's script hash covers the whole script, so a signature cannot be moved to a different script. It can be valid at two separators of one script if what follows them is byte for byte the same.
 
 The digest follows BIP341 and not BIP143 because it commits to every spent output's amount and script. BIP143 commits to the amount of the input being signed only, so a signer that cannot see the chain can be told false amounts for the other inputs and sign away more in fees than it was shown. An offline signer holding long-term funds is the case this opcode is for. The cost is that it is a new construction where BIP143 is already implemented and tested in this codebase. With <code>SINGLE</code> and no output at the input's index BIP143 hashes a zero outputs hash where this digest is undefined. <code>pqc-opcode</code> implements the BIP143 digest for comparison.
 
 No parameter set above security category 2 is defined. ML-DSA-87 fits a scriptSig and no SLH-DSA parameter set above 128s does. A later soft fork can define another algorithm byte.
 
-The key and signature are cut at fixed positions so that the same bytes cannot be pushed in a different arrangement, since scriptSig bytes are part of the transaction id.
+The key and signature are cut at fixed positions so that the same bytes cannot be split across items in a different arrangement.
 
 The context string separates these signatures from any other use of the same key, and its version suffix separates them from a later revision of this rule.
 
-The signature is under the transaction's id. Each algorithm has one accepted signature encoding, and <code>pqc-opcode-bip341-inhouse</code> changes signatures a bit at a time and none verifies. A different signature made without the key is ruled out by strong unforgeability, which FIPS 204 states for ML-DSA and which FIPS 205 and the Falcon specification do not claim.
+The signature is under the transaction's id, and that id is not fixed until the spend confirms. Each algorithm has one accepted signature encoding, and <code>pqc-opcode-bip341-inhouse</code> changes signatures a bit at a time and none verifies. The scriptSig around the signature is not fixed by consensus: an item pushed with a longer push opcode, or an extra item beneath the signature, is valid in a block and refused by relay policy, as for every scriptSig on this chain. A different signature made without the key is ruled out by strong unforgeability, which FIPS 204 states for ML-DSA and which FIPS 205 and the Falcon specification do not claim, so of the three only ML-DSA holds the id fixed at the signature.
 
 == Test vectors ==
 
@@ -178,6 +178,10 @@ Keys. The branches make a key with the <code>pqkeygen</code> RPC and sign with <
 == Open questions for discussion ==
 
 Whether Falcon-512 is accepted outside regtest once FIPS 206 is final.
+
+Whether a scriptSig that spends the standard script must by consensus be its minimal pushes and nothing else.
+
+Whether the opcode should fail once an <code>OP_CODESEPARATOR</code> has been executed. The standard script does not use one.
 
 Whether a two-signature spend should have a standard template, given that only the pairing with Falcon-512 fits.
 
