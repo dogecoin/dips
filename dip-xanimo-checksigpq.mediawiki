@@ -122,6 +122,8 @@ The key and signature are cut at fixed positions so that the same bytes cannot b
 
 The context string separates these signatures from any other use of the same key, and its version suffix separates them from a later revision of this rule.
 
+The signature is under the transaction's id. Each algorithm has one accepted signature encoding, and <code>pqc-opcode-bip341-inhouse</code> changes signatures a bit at a time and none verifies. A different signature made without the key is ruled out by strong unforgeability, which FIPS 204 states for ML-DSA and which FIPS 205 and the Falcon specification do not claim.
+
 == Test vectors ==
 
 Alternative A, for a transaction of version 1 and lock time 0, signed at input 0.
@@ -158,7 +160,7 @@ A node that does not enforce the rule sees <code>OP_NOP9</code> and accepts ever
 https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341            d005db065d   alternative A
 https://github.com/xanimo/dogecoin/tree/pqc-opcode                   e3e8517150   alternative B
 https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-bare       4413e1c7c3   alternative A with a bare output type
-https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-inhouse    40d4aeb162   the bare branch with its own verifiers
+https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-inhouse    50ddfbcfa3   the bare branch with its own verifiers
 </pre>
 
 The three verifiers are PQClean's, with SLH-DSA patched from the round 3 SPHINCS+ code to FIPS 205. Falcon-512 is checked against the round 3 submission's known-answer tests and the other two against the NIST ACVP vectors. <code>pqc-opcode-bip341-inhouse</code> replaces all three with code written for this tree and removes PQClean. It also takes a fourth commitment byte, 0x04, for SHRINCS on regtest, which this document does not specify.
