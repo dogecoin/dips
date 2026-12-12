@@ -12,7 +12,7 @@
   Replaces: (none)
 </pre>
 
-Draft for discussion. This specifies an opcode that verifies a post-quantum signature over a spend, so that an output can be locked to an ML-DSA-44 or SLH-DSA-SHA2-128s key in place of an ECDSA key. The parts the verifier does not depend on are specified in full. Activation is open and listed as such at the end.
+Draft for discussion. This specifies an opcode that verifies a post-quantum signature over a spend, so that an output can be locked to an ML-DSA or SLH-DSA-SHA2-128s key in place of an ECDSA key. The parts the verifier does not depend on are specified in full. Activation is open and listed as such at the end.
 
 == Abstract ==
 
@@ -51,9 +51,12 @@ byte  algorithm            public key  signature  sigops  accepted
 0x01  Falcon-512           897         666        1       regtest only
 0x02  SLH-DSA-SHA2-128s    32          7856       20      yes
 0x03  ML-DSA-44            1312        2420       3       yes
+0x05  ML-DSA-87            2592        4627       8       yes
 </pre>
 
-ML-DSA-44 is FIPS 204 and SLH-DSA-SHA2-128s is FIPS 205, each in its pure (not pre-hashed) form. Both are verified with the context string <code>dogecoin-checksigpq-v1</code>, which is 22 ASCII bytes, and the 32-byte digest as the message.
+0x04 is not assigned.
+
+ML-DSA-44 and ML-DSA-87 are FIPS 204 and SLH-DSA-SHA2-128s is FIPS 205, each in its pure (not pre-hashed) form. They are verified with the context string <code>dogecoin-checksigpq-v1</code>, which is 22 ASCII bytes, and the 32-byte digest as the message.
 
 Falcon-512 has no context parameter. Its message is the byte 0x00, the byte 0x16, the 22 bytes of the context string and then the 32-byte digest, which is the framing FIPS 204 and FIPS 205 apply to their own message. Only the padded 666-byte signature encoding is accepted. Falcon-512 is accepted on regtest only while FIPS 206 is a draft.
 
@@ -83,7 +86,7 @@ A verifier needs every output the transaction spends.
 
 === The output ===
 
-The script that locks an output to a key is the commitment push, <code>OP_CHECKSIGPQVERIFY</code>, then <code>OP_2DROP</code> repeated to clear the 1 + p + s items with one <code>OP_DROP</code> if that count is odd, then <code>OP_1</code>. That is 39 bytes for Falcon-512, 45 for SLH-DSA and 41 for ML-DSA.
+The script that locks an output to a key is the commitment push, <code>OP_CHECKSIGPQVERIFY</code>, then <code>OP_2DROP</code> repeated to clear the 1 + p + s items with one <code>OP_DROP</code> if that count is odd, then <code>OP_1</code>. That is 39 bytes for Falcon-512, 45 for SLH-DSA, 41 for ML-DSA-44 and 44 for ML-DSA-87.
 
 The script is the scriptPubKey, and the scriptSig that spends it is the pushes of the signature and the public key. The same script is permitted as a P2SH redeem script and that form is not recommended, since its 160-bit hash is weaker than the signatures. P2WSH would bind the script by 256 bits and needs segwit.
 
@@ -123,7 +126,7 @@ The opcode fails after an executed <code>OP_CODESEPARATOR</code>, so the script 
 
 The digest follows BIP341 and not BIP143 because it commits to every spent output's amount and script. BIP143 commits to the amount of the input being signed only, so a signer that cannot see the chain can be told false amounts for the other inputs and sign away more in fees than it was shown. An offline signer holding long-term funds is the case this opcode is for. The cost is that it is a new construction where BIP143 is already implemented and tested in this codebase. With <code>SINGLE</code> and no output at the input's index BIP143 hashes a zero outputs hash where this digest is undefined. <code>pqc-opcode</code> implements the BIP143 digest for comparison.
 
-No parameter set above security category 2 is defined. ML-DSA-87 fits a scriptSig and no SLH-DSA parameter set above 128s does. A later soft fork can define another algorithm byte.
+ML-DSA is offered at security categories 2 and 5. ML-DSA-87 costs 3505 bytes more a spend than ML-DSA-44 and has module rank 8 by 7 where ML-DSA-44 has 4 by 4. The quantum algorithm for module lattices published in November 2026 is quasi-polynomial in the ring degree and exponential in the rank, and ML-DSA fixes the degree at 256 and raises the rank. ML-DSA-65 is between the two and is not defined. No SLH-DSA parameter set above 128s fits a scriptSig. A later soft fork can define another algorithm byte.
 
 The key and signature are cut at fixed positions so that the same bytes cannot be split across items in a different arrangement.
 
@@ -155,7 +158,7 @@ hash type  digest
 
 Outpoint hashes are shown as transaction ids and serialise byte-reversed. The reference branch pins these six values in <code>digest_vectors</code>, and a separate implementation written from the list above produces the same six.
 
-A one-input, one-output spend of the bare form measures 1662 bytes for Falcon-512, 3844 for ML-DSA-44 and 8023 for SLH-DSA. The P2SH form measures 1702, 3886 and 8069, with scriptSigs of 1615, 3799 and 7982.
+A one-input, one-output spend of the bare form measures 1662 bytes for Falcon-512, 3844 for ML-DSA-44, 7349 for ML-DSA-87 and 8023 for SLH-DSA. The P2SH form measures 1702, 3886, 7394 and 8069, with scriptSigs of 1615, 3799, 7307 and 7982.
 
 == Backwards compatibility ==
 
@@ -169,9 +172,10 @@ https://github.com/xanimo/dogecoin/tree/pqc-opcode                   e3e8517150 
 https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-bare       4413e1c7c3   PQClean verifiers, bare output
 https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-inhouse    ded8d547c8   verifiers written for this tree, bare output
 https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-strict     8f24c53746   the same, with the scriptSig and separator rules
+https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-mldsa87    9b69403389   the same, with ML-DSA-87
 </pre>
 
-This document does not choose between two sets of verifiers. The first three branches use PQClean's, with SLH-DSA patched from the round 3 SPHINCS+ code to FIPS 205. Falcon-512 is checked against the round 3 submission's known-answer tests and the other two against the NIST ACVP vectors. <code>pqc-opcode-bip341-inhouse</code> replaces all three with code written for this tree and removes PQClean. Its verdicts on altered ML-DSA-44 and Falcon-512 signatures, keys and messages were recorded while each equalled PQClean's. It also takes a fourth commitment byte, 0x04, for SHRINCS on regtest, which this document does not specify. Only <code>pqc-opcode-bip341-strict</code> enforces the scriptSig rule and the separator rule, in the cases <code>scriptsig_is_fixed</code> and <code>codeseparator</code>.
+This document does not choose between two sets of verifiers. The first three branches use PQClean's, with SLH-DSA patched from the round 3 SPHINCS+ code to FIPS 205. Falcon-512 is checked against the round 3 submission's known-answer tests and the other two against the NIST ACVP vectors. <code>pqc-opcode-bip341-inhouse</code> replaces all three with code written for this tree and removes PQClean. Its verdicts on altered ML-DSA-44 and Falcon-512 signatures, keys and messages were recorded while each equalled PQClean's. It also takes a fourth commitment byte, 0x04, for SHRINCS on regtest, which this document does not specify. Only <code>pqc-opcode-bip341-strict</code> enforces the scriptSig rule and the separator rule, in the cases <code>scriptsig_is_fixed</code> and <code>codeseparator</code>. Only <code>pqc-opcode-bip341-mldsa87</code> takes ML-DSA-87, which it checks against the NIST ACVP vectors as it does ML-DSA-44.
 
 <code>checksigpq_tests</code> is 18 cases on the first branch and 16 on the second, and <code>checksigpq_chain_tests</code> is 6 on each. The functional tests <code>checksigpq.py</code>, <code>checksigpq-activation.py</code>, <code>checksigpq-signalling.py</code> and <code>checksigpq-falcon.py</code> pass on both. An independent build and regtest run of both branches at earlier heads is recorded in the discussion. Those two branches predate the bare form: the script is not standard as a scriptPubKey there, and its check is counted where the output is created as well as where it is spent.
 
@@ -179,7 +183,7 @@ This document does not choose between two sets of verifiers. The first three bra
 
 Activation. The branches enforce from a configured height or once a threshold of blocks in a window set a version bit, with no period between the threshold and enforcement, and created blocks set the bit by default. Only regtest configures either. The bit, the heights, the default and a lock-in period are undecided.
 
-Keys. The branches make a key with the <code>pqkeygen</code> RPC and sign with <code>pqsignrawtransaction</code>. The wallet does not hold these keys and there is no derivation scheme. None of the three algorithms has public child key derivation.
+Keys. The branches make a key with the <code>pqkeygen</code> RPC and sign with <code>pqsignrawtransaction</code>. The wallet does not hold these keys and there is no derivation scheme. None of the algorithms has public child key derivation.
 
 == Open questions for discussion ==
 
@@ -191,6 +195,7 @@ Whether a two-signature spend should have a standard template, given that only t
 
 * FIPS 204, Module-Lattice-Based Digital Signature Standard
 * FIPS 205, Stateless Hash-Based Digital Signature Standard
+* Lyubashevsky for the CRYSTALS team, Anthropic's quantum lattice algorithm, NIST pqc-forum, 30 November 2026, https://groups.google.com/a/list.nist.gov/g/pqc-forum/c/No-cfdfij_M
 * BIP143, Transaction Signature Verification for Version 0 Witness Program
 * BIP341, Taproot: SegWit version 1 spending rules
 * BIP342, Validation of Taproot Scripts
