@@ -116,14 +116,22 @@ non-negotiable for MWEB, whose extension blocks hold funds.
                      nMwebStartHeight   / nMwebEnforceVersion     (MWEB,    base version 6)
   predicate:         IsWitnessEnabled / IsMWEBEnabled  ->  IsXxxLatched
                                                        ->  IsSuperMajority(enforceVersion, ..)
-                                                            comparing GetBaseVersion() only
+                                                            comparing the low four bits of
+                                                            GetBaseVersion()
   miner:             -blockversion=5 / =6  (SetBaseVersion keeps the chain ID intact)
 </pre>
 
 Base versions are ordered, so a higher rung signals every lower one. A
 base-version-6 block signals both SegWit (v5) and MWEB (v6), which means MWEB
-cannot activate before or without SegWit. Each future soft fork takes the next
-rung (v7, v8, and so on).
+cannot activate before or without SegWit. A later soft fork that depends on
+these takes the next rung, up to 15.
+
+The ladder is the low four bits of the base version, and the count compares
+those bits only. The high four bits are flags, each tested on its own, for a
+soft fork that depends on no rung. A block at base version 4 with a flag set
+signals no rung, and one at base version 5 with a flag set signals SegWit. Flag
+<code>0x40</code> is reserved for <code>OP_CHECKSIGPQVERIFY</code>
+(dogecoin/dips#12), which needs neither SegWit nor MWEB.
 
 This is a soft fork. Old nodes still accept v5 and v6 blocks, since their base
 version exceeds the BIP34 and BIP65 thresholds and their chain ID is unchanged,
@@ -142,9 +150,10 @@ cryptographic validation and multi-node relay, with functional tests
 <code>mweb-version6-activation.py</code> for the single-node lifecycle and
 <code>mweb-p2p-relay.py</code> for two-node compact-block relay.
 
-The base-version byte is 8 bits and the ladder is monotonic, so it comfortably
-serves a handful of sequenced soft forks but does not give the 29 independent,
-unordered signalling bits of native versionbits. When that breadth is needed,
+The base-version byte is 8 bits, which is a monotonic ladder of rungs up to 15
+and four flags, so it serves a handful of sequenced soft forks and four
+independent ones but does not give the 29 independent, unordered signalling bits
+of native versionbits. When that breadth is needed,
 Resolution B is the answer. For SegWit and MWEB it is not, which is why
 Resolution A is recommended here.
 
@@ -242,6 +251,7 @@ Resolution A is recommended, implemented and tested.
 
 * Branch <code>feat/phase0-version5-activation</code> carries the SegWit v5 supermajority-latch substrate. Functional test <code>qa/rpc-tests/segwit-version5-activation.py</code> exercises all four activation points: inactive below the start height, inactive below the threshold, active on the supermajority, and still active after signalling stops, which is the latch.
 * Branch <code>mweb</code> carries MimbleWimble Extension Blocks layered on the identical substrate at base version 6, with the full peg, spend and relay stack. Functional tests are <code>qa/rpc-tests/mweb-version6-activation.py</code> for the single-node path (activation, peg-in, in-MWEB spend, peg-out, latch, multi-transaction block) and <code>qa/rpc-tests/mweb-p2p-relay.py</code> for two-node compact-block relay of extension blocks and MWEB transactions. The activation predicate lives in <code>src/validation.cpp</code> (<code>IsWitnessEnabled</code> and <code>IsMWEBEnabled</code> to <code>IsSegwitLatched</code> and <code>IsMWEBLatched</code> to <code>IsSuperMajority</code> over <code>GetBaseVersion()</code>), with parameters in <code>src/consensus/params.h</code> and latch fields on <code>CBlockIndex</code> in <code>src/chain.h</code>.
+* Branch <code>feat/activation-ladder-flags</code> adds the mask to the SegWit count. Functional test <code>qa/rpc-tests/segwit-ladder-flags.py</code> mines a window at base version 4 with <code>0x40</code> set, which leaves SegWit inactive, then 750 blocks at base version 5 with it set, which activates it. Without the mask the first window activates SegWit. Branch <code>mweb</code> does not carry the mask yet.
 
 Resolution B is groundwork only and inert. Branch <code>segwit-split-C</code>
 carries the <code>nAuxPowVersion</code> groundwork (params, chainparams,
