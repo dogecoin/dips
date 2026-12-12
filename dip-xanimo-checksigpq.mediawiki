@@ -173,6 +173,7 @@ https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-bare       4413e1c7c3 
 https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-inhouse    ded8d547c8   verifiers written for this tree, bare output
 https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-strict     8f24c53746   the same, with the scriptSig and separator rules
 https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-mldsa87    9b69403389   the same, with ML-DSA-87
+https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-expiry     373f290a1d   the same, with an expiry height, a lock-in period and the count bounded by the start height
 </pre>
 
 This document does not choose between two sets of verifiers. The first three branches use PQClean's, with SLH-DSA patched from the round 3 SPHINCS+ code to FIPS 205. Falcon-512 is checked against the round 3 submission's known-answer tests and the other two against the NIST ACVP vectors. <code>pqc-opcode-bip341-inhouse</code> replaces all three with code written for this tree and removes PQClean. Its verdicts on altered ML-DSA-44 and Falcon-512 signatures, keys and messages were recorded while each equalled PQClean's. It also takes a fourth commitment byte, 0x04, for SHRINCS on regtest, which this document does not specify. Only <code>pqc-opcode-bip341-strict</code> enforces the scriptSig rule and the separator rule, in the cases <code>scriptsig_is_fixed</code> and <code>codeseparator</code>. Only <code>pqc-opcode-bip341-mldsa87</code> takes ML-DSA-87, which it checks against the NIST ACVP vectors as it does ML-DSA-44.
@@ -181,7 +182,7 @@ This document does not choose between two sets of verifiers. The first three bra
 
 == What this document does not yet specify ==
 
-Activation. The branches enforce from a configured height or once a threshold of blocks in a window set a version bit, with no period between the threshold and enforcement, and created blocks set the bit by default. Only regtest configures either. The bit, the heights, the default and a lock-in period are undecided.
+Activation. The branches enforce from a configured height or by signalling with flag 0x40 in the base version. dogecoin/dips#13 reserves that flag and specifies the count, the lock-in period, the expiry height and what created blocks signal, and <code>pqc-opcode-bip341-expiry</code> implements them for this opcode. Only regtest configures any of these. The heights, the length of the lock-in period and the signalling default on mainnet are undecided.
 
 Keys. The branches make a key with the <code>pqkeygen</code> RPC and sign with <code>pqsignrawtransaction</code>. The wallet does not hold these keys and there is no derivation scheme. None of the algorithms has public child key derivation.
 
