@@ -1,0 +1,362 @@
+<pre>
+  DIP: (unassigned, do not self-assign; editor will number)
+  Layer: Consensus (soft fork; hard-fork variant for full versionbits)
+  Title: Soft fork activation on AuxPoW Dogecoin despite the block-version collision
+  Author: xanimo <bluezr@dogecoin.com>
+  Comments-URI: (to be assigned)
+  Status: Draft
+  Type: Standards Track
+  Created: 2026-07-11
+  License: BSD-2-Clause
+  Requires: BIP34 (supermajority mechanism); BIP141, BIP143 and BIP147 for the SegWit deployment; optionally BIP9
+  Replaces: (none)
+</pre>
+
+Draft for discussion. This document specifies why SegWit, and any other
+BIP9-signalled soft fork, cannot currently activate on Dogecoin, and presents two
+ways to resolve it. Resolution A is a base-version supermajority latch, the
+BIP34/65 mechanism reading only <code>GetBaseVersion()</code>, which sidesteps
+the collision entirely, needs no change to the AuxPoW encoding, and has now been
+proven end to end: it activates SegWit at base version 5 and MimbleWimble
+Extension Blocks at base version 6 on regtest, with the full MWEB peg, spend and
+multi-node relay stack running on top. It also reserves four flags in the base
+version for soft forks that depend on neither, the first of which is
+<code>OP_CHECKSIGPQVERIFY</code>. Resolution B is a versioned AuxPoW epoch,
+<code>nAuxPowVersion = 2</code>, which relocates chain-ID validation out of
+<code>nVersion</code> and so frees the whole field for native BIP9 versionbits,
+at the cost of a hard fork. This revision recommends
+Resolution A for activating SegWit and MWEB now, and keeps Resolution B as the
+longer-term answer for when many independent BIP9 deployments are needed. No
+consensus code path may be enabled on mainnet or testnet until this DIP, or its
+successor, is assigned and accepted.
+
+== Abstract ==
+
+Dogecoin's 32-bit block <code>nVersion</code> is overloaded. It carries the base
+block version, the AuxPoW flag, and in bits 16-31 the AuxPoW chain ID
+(<code>0x0062</code>). BIP9 versionbits requires the top three bits to equal
+<code>001</code> and uses bits 0-28 for signalling. These two schemes claim the
+same high bits, so no assignment of the field satisfies both. As a result
+<code>src/miner.cpp</code> hardcodes the block version,
+<code>ComputeBlockVersion()</code> is commented out, and SegWit can never reach
+<code>LOCKED_IN</code> under versionbits.
+
+Two resolutions follow. (A) Activate BIP9-style soft forks by base-version
+supermajority: gate activation on <code>IsSuperMajority()</code> over
+<code>GetBaseVersion() = nVersion % 256</code>, which never inspects the chain-ID
+bits, and latch the result so it cannot revert along a chain. This is a soft fork, it reuses
+the existing BIP34/65 activation path, it leaves the AuxPoW encoding and
+merge-mining untouched, and it is implemented and proven for SegWit and MWEB.
+(B) Introduce <code>nAuxPowVersion = 2</code>, relocating chain-ID validation out
+of <code>nVersion</code> so the whole field becomes a native BIP9 versionbits
+field. That is a hard fork, worthwhile only
+if the breadth of native versionbits, which is 29 independent bits, is needed.
+This DIP recommends (A) for the immediate goal and documents (B) as the future
+path.
+
+== Motivation ==
+
+SegWit activation on Dogecoin is blocked by a field collision, not by missing
+SegWit code. The <code>segwit: DO NOT MERGE, consensus activation</code> commit
+on Dogecoin Core explicitly defers the activation mechanism to a DIP for exactly
+this reason. Resolving it also unblocks every future BIP9 soft fork on Dogecoin.
+
+== The problem ==
+
+The block-version bit layout inherited from Namecoin AuxPoW
+(<code>src/primitives/pureheader.h</code>) is:
+
+<pre>
+  bits  0.. 7  base block version   (GetBaseVersion = nVersion % 256)
+  bit      8   VERSION_AUXPOW flag   (1 << 8)
+  bits  9..15  reserved
+  bits 16..31  AuxPoW chain ID       (GetChainId = nVersion >> 16)
+</pre>
+
+Dogecoin's chain ID is <code>0x0062</code>, which is 98, "Josh Wise!", so a
+modern header has <code>nVersion = 0x0062____</code>.
+
+BIP9 versionbits requires:
+
+<pre>
+  bits 29..31  top-3-bit selector, must equal 001  (VERSIONBITS_TOP_BITS = 0x20000000)
+  bits  0..28  deployment signalling bits
+</pre>
+
+Chain ID <code>0x0062</code> places <code>000</code> in the top-3-bit selector,
+never the <code>001</code> BIP9 demands, and its set bits (17/21/22) overlap
+BIP9's signalling range. Concretely:
+
+* <code>src/miner.cpp</code> sets <code>nVersion = VERSIONBITS_LAST_OLD_BLOCK_VERSION</code> and calls <code>SetBaseVersion(nVersion, nChainId)</code>. <code>CPureBlockHeader::SetBaseVersion</code> asserts <code>nBaseVersion < VERSION_AUXPOW</code>, under 256, and force-packs the chain ID into bits 16-31, so a BIP9 version such as <code>0x20000002</code> cannot pass through it.
+* Validation (<code>src/dogecoin.cpp: CheckAuxPowProofOfWork</code>) reads <code>block.GetChainId()</code> from bits 16-31 and rejects under <code>fStrictChainId</code> if those bits are not <code>0x0062</code>.
+
+So <code>ComputeBlockVersion()</code> is deliberately disabled in the miner and
+the <code>nTimeout</code> change in the DO-NOT-MERGE commit is inert.
+
+== Resolution A: base-version supermajority activation (proven, recommended) ==
+
+The collision only exists because BIP9 needs the whole 32-bit field. Dogecoin
+already activates soft forks (BIP34, BIP65, BIP66) without versionbits, by
+counting how many recent blocks carry a base version at or above a threshold,
+which is what <code>IsSuperMajority()</code> does. That mechanism reads
+<code>GetBaseVersion() = nVersion % VERSION_AUXPOW</code>, bits 0-7 only, and
+never inspects the chain-ID bits 16-31. So it composes with AuxPoW for free: the
+chain-ID encoding, <code>SetBaseVersion</code>,
+<code>CheckAuxPowProofOfWork</code> and the merge-mining commitment are all
+untouched.
+
+A deployment is configured on a chain by a start height, an expiry height and
+either an enforcing base version or a flag. The window, the threshold and the
+lock-in period are shared by every deployment on the chain.
+
+<pre>
+  window      nMajorityWindow               2000 mainnet, 1000 testnet, 1000 regtest
+  threshold   nMajorityEnforceBlockUpgrade  1500 mainnet,  501 testnet,  750 regtest
+  lock-in     nDeploymentLockIn             unset on mainnet and testnet, 100 regtest
+</pre>
+
+The window and threshold are the ones BIP34, BIP65 and BIP66 activated with.
+On mainnet that is 75% of about 33 hours of blocks. On testnet it is 50.1%, so a
+deployment there can lock in with nearly half of the hashrate not signalling.
+
+The three are read from the parameters of the height being checked and the
+state is recomputed from the chain, so changing one moves the height at which
+an earlier deployment applied. They MUST NOT change on a chain once a
+deployment has a start height there, and a later deployment that needs other
+values takes parameters of its own. On mainnet and testnet the lock-in period
+MUST be at least nMajorityWindow. That floor is proposed here and the code does
+not enforce it. The period is shared, so MWEB sets how long it has to be.
+
+For a block at height h, the count is the number of the nMajorityWindow blocks
+ending at h - 1 that are at or above the start height and signal. A block
+signals a version deployment when the low four bits of its base version are at
+or above the enforcing version, and a flag deployment when its base version has
+the flag set. Blocks below the start height are never counted, so the threshold
+cannot be met before start height + threshold.
+
+The threshold is met for h when the count reaches the threshold and h is at or
+above the start height and below the expiry height. That state is latched: it is
+recorded on the block index and inherited by every descendant, whatever they
+signal. The rules apply from height h + lock-in. The latch is a property of a
+chain of blocks and not of the node, so a reorganisation onto a chain that never
+met the threshold is inactive. It is not written to disk and is recomputed from
+the block index after a restart.
+
+A deployment that has not met the threshold for a block below its expiry height
+no longer can, and one that has applies its rules after the lock-in period
+whether or not that ends past the expiry height. The expiry height also frees
+the ladder: a later rung is signalled by a higher base version, which counts
+for an earlier rung only until that rung expires.
+
+Until the threshold is met a deployment is withdrawn by not signalling for it,
+and the expiry height ends it without a release. After that it cannot be
+withdrawn without a hard fork, and outputs created under the new rules would be
+spendable by anyone on a chain that dropped them.
+
+<pre>
+  consensus params:  nSegwitStartHeight / nSegwitExpiryHeight / nSegwitEnforceVersion   (SegWit,  base version 5)
+                     nMwebStartHeight   / nMwebExpiryHeight   / nMwebEnforceVersion     (MWEB,    base version 6)
+                     nCheckSigPQStartHeight / nCheckSigPQExpiryHeight / nCheckSigPQSignalFlag   (OP_CHECKSIGPQVERIFY, flag 0x40)
+  predicate:         IsWitnessEnabled / IsMWEBEnabled  ->  IsXxxLatched, nDeploymentLockIn blocks back
+                                                       ->  IsSuperMajority(enforceVersion, .., startHeight)
+                                                            comparing the low four bits of
+                                                            GetBaseVersion()
+  miner:             DeploymentSignalVersion (SetBaseVersion keeps the chain ID intact)
+</pre>
+
+A created block signals for each deployment from its start height, and stops at
+the expiry height if the threshold has not been met. Once it has been met the
+version or flag is kept in every later block, through the lock-in period and
+after the rules apply, so a node without the rules goes on warning that blocks
+have an unexpected version. The base version of a created block is the highest
+enforcing version among those deployments, or 4. A node that has the deployment
+configured does this with no option set, except on regtest where tests choose
+what they signal. <code>-signaldeployments=0</code> turns it off, and
+<code>-signalmweb=0</code> leaves MWEB out so that a miner signals for SegWit
+alone. <code>-blockversion</code> is regtest only and is not the signalling
+path. The flag is set the same way by <code>-signalchecksigpq</code> on its own
+branch, which does not carry the ladder.
+
+The count is over block headers, so it measures what miners put in them. A
+block built from <code>getblocktemplate</code> signals only if the pool copies
+the template's version, and one built by <code>createauxblock</code> or
+<code>getauxblock</code> takes it from the node. What pool software does with
+the version has not been checked.
+
+Base versions are ordered, so a higher rung signals every lower one. A
+base-version-6 block signals both SegWit (v5) and MWEB (v6). SegWit depends on
+nothing. MWEB requires SegWit, and that is a rule of its own and not a
+consequence of the ordering: the MWEB threshold is met for a block only if the
+SegWit threshold is met for that block or an earlier one. Without it, start or
+expiry heights that differ would let version 6 blocks lock MWEB in alone. A
+created block stops signalling for MWEB once SegWit has expired without
+locking in. A later soft fork that depends on these takes the next rung, up to
+15.
+
+The ladder is the low four bits of the base version, and the count compares
+those bits only. The high four bits are flags, each counted on its own with the
+same window, threshold, start height, expiry height, latch and lock-in period,
+for a soft fork that depends on no rung. A block at base version 4 with a flag
+set signals no rung, and one at base version 5 with a flag set signals SegWit.
+Flag <code>0x40</code> is reserved for <code>OP_CHECKSIGPQVERIFY</code>
+(dogecoin/dips#12), which needs neither SegWit nor MWEB. Flags
+<code>0x10</code>, <code>0x20</code> and <code>0x80</code> are not assigned.
+
+Bits 9 to 15 are read by no node and stay unused here. The flags are in the
+base version because <code>GetBaseVersion</code> and <code>SetBaseVersion</code>
+already carry that byte through the miner, the AuxPoW header and the RPCs, and
+because a node without this change counts a block whose base version is above 4
+in its warning that blocks have an unexpected version. A flag in bits 9 to 15
+would give old nodes no warning.
+
+The existing version checks compare the whole base version, so a block whose
+base version has a flag set and ladder bits below 4 passes the BIP65 and BIP66
+version checks, as it does today. This DIP does not change that, since
+rejecting it would be a rule with no activation of its own.
+
+This is a soft fork. Old nodes still accept v5 and v6 blocks, since their base
+version exceeds the BIP34 and BIP65 thresholds and their chain ID is unchanged,
+and the new rules are a subset, since unknown witness and extension outputs are
+anyone-can-spend to them. No hard fork, no merge-mining change, no history
+rewrite.
+
+A miner that has not upgraded is affected from the first block after the
+lock-in period. Under MWEB every block from there must carry an extension
+block, and one without it is rejected as <code>mweb-missing</code>, so every
+block that miner creates is invalid to upgraded nodes while old nodes accept
+it. Under SegWit and <code>OP_CHECKSIGPQVERIFY</code> its blocks stay valid
+unless they contain a transaction the new rules reject. The lock-in period is
+the notice, which is why it has a floor of one window above. It has no mainnet
+value yet.
+
+Branch <code>feat/phase0-version5-activation</code> carries the SegWit v5
+substrate with a passing functional test,
+<code>qa/rpc-tests/segwit-version5-activation.py</code>: SegWit stays inactive
+below the start height and below the threshold, activates after the lock-in
+period, and stays active when signalling stops. Branch <code>mweb</code> layers MWEB on
+the identical substrate at base version 6 and runs the full stack on top, which
+is activation, peg-in and peg-out, in-MWEB spend, multi-transaction blocks,
+cryptographic validation and multi-node relay, with functional tests
+<code>mweb-version6-activation.py</code> for the single-node lifecycle and
+<code>mweb-p2p-relay.py</code> for two-node compact-block relay.
+
+The base-version byte is 8 bits, which is a monotonic ladder of rungs up to 15
+and four flags, so it serves a handful of sequenced soft forks and four
+independent ones but does not give the 29 independent, unordered signalling bits
+of native versionbits. When that breadth is needed,
+Resolution B is the answer. For SegWit and MWEB it is not, which is why
+Resolution A is recommended here.
+
+== Resolution B: free the field via an AuxPoW v2 epoch ==
+
+The remainder of this document specifies Resolution B, which relocates chain-ID
+validation out of <code>nVersion</code> so the field becomes a native BIP9
+versionbits field. It is the heavier, longer-term option, a hard fork, and is
+retained for the case where native versionbits breadth is required.
+
+== Prior art: patricklodder's 2016 nAuxPowVersion ==
+
+The <code>1.10.1-aux2-*</code> branches (dogecoin/dogecoin PRs #1339, #1342,
+#1344, #1347) began the fix but were merged only into the abandoned
+<code>1.10.1-dev</code> branch and never forward-ported to master. Three moves
+matter:
+
+# Remove CBlockVersion to prepare for BIP9 compatibility (#1339), which collapsed the <code>CBlockVersion</code> wrapper back to a plain <code>int32_t nVersion</code> so the field could be reinterpreted. Today only a comment in <code>pureheader.h</code> remembers this.
+# Make AuxPoW consensus params versionable (#1344), which replaced <code>bool fAllowAuxPow</code> with <code>int nAuxPowVersion</code>, so version-field rules can fork by epoch: <code>0</code> is pre-AuxPoW, <code>1</code> is AuxPoW with chain ID in <code>nVersion</code> which is the status quo, and <code>2</code> is AuxPoW with chain ID validated out-of-band and <code>nVersion</code> freed for BIP9, which is the target here.
+# [wip] contextualize version-based auxpow checks, which split the monolithic <code>CheckAuxPowProofOfWork</code> into a context-free proof-of-work check plus a height-aware <code>ContextualCheckAuxPowFlags</code>, so chain-ID and flag interpretation becomes epoch-dependent. This split is the seam a v2 epoch needs.
+
+What survived into master is the height-indexed consensus tree
+(<code>Consensus::Params::pLeft/pRight/nHeightEffective</code> plus
+<code>GetConsensus(height)</code>), <code>fAllowLegacyBlocks</code>,
+<code>nAuxpowChainId</code> and <code>fStrictChainId</code>. The
+<code>nAuxPowVersion</code> lever and the check split did not.
+
+== Specification ==
+
+=== Groundwork (behaviour-preserving, shipped inert) ===
+
+The accompanying Dogecoin Core change introduces the lever without changing any
+validation outcome, because no epoch is v2:
+
+{|
+! File !! Change !! Effect today
+|-
+| consensus/params.h || add <code>int nAuxPowVersion</code> || none (new field)
+|-
+| chainparams.cpp || <code>nAuxPowVersion = 0</code> on pre-AuxPoW epochs, <code>= 1</code> on AuxPoW epochs (main/test/regtest) || none, since <code>nAuxPowVersion < 1</code> is exactly the epochs where <code>fAllowLegacyBlocks == true</code>
+|-
+| validation.cpp || gate the "early auxpow block" rejection on <code>nAuxPowVersion < 1</code> instead of <code>fAllowLegacyBlocks</code> || none (equivalent set)
+|-
+| miner.cpp || branch: <code>nAuxPowVersion >= 2</code> uses <code>ComputeBlockVersion()</code>; else the existing hardcoded path || none, since no epoch is v2 and <code>else</code> always runs
+|}
+
+=== Version 2 activation (Resolution B) ===
+
+A v2 epoch is a new <code>Consensus::Params</code> node with
+<code>nAuxPowVersion = 2</code> at a chosen <code>nHeightEffective</code>. For
+blocks in a v2 epoch:
+
+# The chain ID must move out of band. Today the AuxPoW chain ID lives in <code>nVersion</code> bits 16-31 and is read straight from the header (<code>block.GetChainId()</code>). Freeing the field for versionbits means those bits no longer carry the chain ID, so <code>CheckAuxPowProofOfWork</code> MUST NOT call <code>block.GetChainId()</code> for v2 blocks and MUST pass <code>nAuxpowChainId</code> from the consensus parameters to <code>CAuxPow::check</code>, with the check relocated into <code>ContextualCheckAuxPowFlags</code>. <code>CAuxPow::check</code> takes the chain ID as an argument and uses it to reject a parent block with the same chain ID and to compute the slot the block hash must occupy in the parent's chain merkle tree. The parent coinbase commits to the merkle root, the tree size and a nonce and not to the chain ID, so with the same value passed from the parameters the commitment a pool makes in the parent chain is unchanged. This is read from <code>src/auxpow.cpp</code> and has not been run. The change is still a hard fork for Dogecoin nodes, since a node without it rejects a header whose bits 16-31 are not <code>0x0062</code>.
+# <code>nVersion</code> MUST be interpreted as a BIP9 versionbits field, with top three bits <code>001</code>, and the miner MUST populate it via <code>ComputeBlockVersion()</code>.
+# SegWit (BIP141/143/147) then activates as an ordinary BIP9 deployment after the v2 epoch is live.
+
+== Open questions Resolution B must resolve ==
+
+These are specific to Resolution B. Resolution A does not face them, since it
+keeps the v1 encoding and reuses the existing supermajority activation path.
+
+# Merged-mining compatibility. Specification point 1 reads the chain ID from the consensus parameters and leaves the parent-side commitment as it is. That has to be confirmed against the software pools run to build the AuxPoW, which sets the version of the Dogecoin header it mines.
+# Activation mechanism. BIP9 cannot bootstrap itself here, which is the whole problem. Evaluate flag-day or height activation of the v2 epoch followed by SegWit as a normal BIP9 deployment, BIP8-style forced activation, or a one-off version-handover window.
+# <code>SetBaseVersion</code> and <code>GetChainId</code> semantics for v2, including the regtest <code>-blockversion</code> override in <code>miner.cpp</code>, which still routes through <code>SetBaseVersion</code>, and the assertions in <code>pureheader.cpp</code>.
+# Backwards validation. All historical (v1) blocks must keep validating under their own epoch's rules via the height tree, and the context-free versus contextual check split must preserve exactly when each historical block is accepted or rejected.
+
+One earlier open question is now resolved. It asked whether it is worth a hard
+fork purely to enable versionbits, versus a Dogecoin-specific activation that
+keeps the v1 encoding and signals SegWit by another channel. Resolution A
+answers it: the Dogecoin-specific activation exists, it is a soft fork, and it is
+demonstrated by branch <code>feat/phase0-version5-activation</code> with the
+functional test <code>qa/rpc-tests/segwit-version5-activation.py</code> for
+SegWit at base version 5, and by branch <code>mweb</code> with
+<code>qa/rpc-tests/mweb-version6-activation.py</code> and
+<code>qa/rpc-tests/mweb-p2p-relay.py</code> for MimbleWimble at base version 6,
+full stack. For SegWit and MWEB the hard fork is therefore unnecessary, and
+Resolution B remains only for a future need for native versionbits breadth.
+
+== Backwards compatibility ==
+
+Resolution A is a soft fork. v5 and v6 blocks carry a base version above the
+BIP34/65 thresholds with the chain ID unchanged, so pre-upgrade nodes accept
+them, and the new rules are a subset, since unknown witness and extension
+outputs are anyone-can-spend to old nodes. No history is rewritten.
+
+Resolution B is a hard fork at the v2 <code>nHeightEffective</code>. Pre-v2
+nodes reject v2 blocks, whose version field parses as an unexpected chain ID,
+and v2 nodes reject pre-v2 blocks. All history remains valid under the
+height-indexed consensus tree.
+
+== Reference implementation ==
+
+Resolution A is recommended, implemented and tested.
+
+* Branch <code>feat/phase0-version5-activation</code> carries the SegWit v5 supermajority-latch substrate. Functional test <code>qa/rpc-tests/segwit-version5-activation.py</code> exercises the activation points: inactive below the start height, inactive below the threshold, active after the supermajority, and still active after signalling stops, which is the latch.
+* Branch <code>mweb</code> carries MimbleWimble Extension Blocks layered on the identical substrate at base version 6, with the full peg, spend and relay stack. Functional tests are <code>qa/rpc-tests/mweb-version6-activation.py</code> for the single-node path (activation, peg-in, in-MWEB spend, peg-out, latch, multi-transaction block) and <code>qa/rpc-tests/mweb-p2p-relay.py</code> for two-node compact-block relay of extension blocks and MWEB transactions. The activation predicate lives in <code>src/validation.cpp</code> (<code>IsWitnessEnabled</code> and <code>IsMWEBEnabled</code> to <code>IsSegwitLatched</code> and <code>IsMWEBLatched</code> to <code>IsSuperMajority</code> over <code>GetBaseVersion()</code>), with parameters in <code>src/consensus/params.h</code> and latch fields on <code>CBlockIndex</code> in <code>src/chain.h</code>.
+* Branch <code>feat/activation-ladder-flags</code> at <code>31d6aa29b8</code> adds to the SegWit substrate the mask, the expiry height, the count bounded by the start height, the lock-in period and the miner's signalling. <code>qa/rpc-tests/segwit-ladder-flags.py</code> mines a window at base version 4 with <code>0x40</code> set, which leaves SegWit inactive, then 750 blocks at base version 5 with it set, which locks it in. Without the mask the first window activates SegWit. <code>qa/rpc-tests/segwit-activation-expiry.py</code> meets the threshold for the last block below the expiry height on one chain and for the block at it on another, and SegWit activates on the first only. <code>qa/rpc-tests/segwit-version5-activation.py</code> mines version 5 from genesis and finds SegWit inactive at block 848, which is the 749th from the start height, inactive through the 100 blocks of lock-in and active at the next. <code>qa/rpc-tests/segwit-signalling.py</code> runs a node with no <code>-blockversion</code> which mines version 4 below the start height and the signalling version from it, through the lock-in period and after, and on a second chain returns to version 4 at the expiry height.
+* Branch <code>mweb</code> at <code>eeb223b28e</code> carries the same for MWEB, with the rule that MWEB locks in only where SegWit has. Regtest expires SegWit at 4000 and MWEB at 5000, and <code>segwit-activation-expiry.py</code> signals version 6 past 4000 on the chain where SegWit did not lock in and finds MWEB inactive, which fails without the rule. <code>segwit-signalling.py</code> finds version 5 with <code>-signalmweb=0</code> and version 4 once SegWit has expired. MWEB's own expiry height has no boundary test.
+* Branch <code>pqc-opcode-bip341-expiry</code> at <code>6b28c19092</code> carries the flag deployment for <code>OP_CHECKSIGPQVERIFY</code>: the count of flag <code>0x40</code> with the same latch, start height, expiry height and lock-in period, in <code>IsCheckSigPQLatched</code>. <code>qa/rpc-tests/checksigpq-signalling.py</code> and <code>qa/rpc-tests/checksigpq-expiry.py</code> cover the threshold, the lock-in period, the expiry height, the kept flag and a chain that sets the flag from genesis. It is not based on the SegWit branch, so the two counts have not been run in one binary.
+
+Resolution B is groundwork only and inert. Branch <code>segwit-split-C</code>
+carries the <code>nAuxPowVersion</code> groundwork (params, chainparams,
+validation gate, guarded miner path), present and inert. The v2 relocation of
+chain-ID validation and the activation epoch are intentionally NOT implemented
+pending acceptance of this DIP.
+
+== References ==
+
+* <code>src/primitives/pureheader.h</code>, the version-field bit layout (<code>GetBaseVersion</code>, <code>GetChainId</code>, <code>VERSION_AUXPOW</code>)
+* <code>src/miner.cpp</code>, the disabled <code>ComputeBlockVersion</code> path and the <code>-blockversion</code> and <code>SetBaseVersion</code> override
+* <code>src/dogecoin.cpp: CheckAuxPowProofOfWork</code>, chain-ID and AuxPoW-flag validation
+* Resolution A implementation: branch <code>feat/phase0-version5-activation</code> (SegWit v5) and branch <code>mweb</code> (MWEB v6), with the predicate in <code>src/validation.cpp</code>
+* Resolution A tests: <code>qa/rpc-tests/segwit-version5-activation.py</code>, <code>qa/rpc-tests/mweb-version6-activation.py</code>, <code>qa/rpc-tests/mweb-p2p-relay.py</code>
+* Resolution B groundwork: branch <code>segwit-split-C</code>; dogecoin/dogecoin PRs #1339, #1342, #1344, #1347, merged into <code>1.10.1-dev</code> in 2016
+* patricklodder branches <code>1.10.1-remove-cblockversion</code>, <code>1.10.1-aux2-consensus</code>, <code>1.10.1-aux2-nonce-chainid</code>, <code>1.10.1-aux2-mining-utils</code>
+* BIP34 and BIP65 (base-version supermajority, the mechanism Resolution A reuses), BIP9 (versionbits), BIP141/143/147 (SegWit)
