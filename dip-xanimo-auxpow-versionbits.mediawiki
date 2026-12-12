@@ -16,10 +16,11 @@ Draft for discussion. This document specifies why SegWit, and any other
 BIP9-signalled soft fork, cannot currently activate on Dogecoin, and presents two
 ways to resolve it. Resolution A is a base-version supermajority latch, the
 BIP34/65 mechanism reading only <code>GetBaseVersion()</code>, which sidesteps
-the collision entirely, needs no change to the AuxPoW encoding, and has now been
-proven end to end: it activates SegWit at base version 5 and MimbleWimble
-Extension Blocks at base version 6 on regtest, with the full MWEB peg, spend and
-multi-node relay stack running on top. It also reserves four flags in the base
+the collision entirely and needs no change to the AuxPoW encoding. On regtest
+it activates SegWit at base version 5 and MimbleWimble Extension Blocks at base
+version 6, with the MWEB peg, spend and two-node relay tests passing on top. It
+has not run on a public network, merge-mined or with a miner that has not
+upgraded. It also reserves four flags in the base
 version for soft forks that depend on neither, the first of which is
 <code>OP_CHECKSIGPQVERIFY</code>. Resolution B is a versioned AuxPoW epoch,
 <code>nAuxPowVersion = 2</code>, which relocates chain-ID validation out of
@@ -46,7 +47,8 @@ supermajority: gate activation on <code>IsSuperMajority()</code> over
 <code>GetBaseVersion() = nVersion % 256</code>, which never inspects the chain-ID
 bits, and latch the result so it cannot revert along a chain. This is a soft fork, it reuses
 the existing BIP34/65 activation path, it leaves the AuxPoW encoding and
-merge-mining untouched, and it is implemented and proven for SegWit and MWEB.
+merge-mining untouched, and it is implemented for SegWit and MWEB and tested on
+regtest.
 (B) Introduce <code>nAuxPowVersion = 2</code>, relocating chain-ID validation out
 of <code>nVersion</code> so the whole field becomes a native BIP9 versionbits
 field. That is a hard fork, worthwhile only
@@ -93,7 +95,7 @@ BIP9's signalling range. Concretely:
 So <code>ComputeBlockVersion()</code> is deliberately disabled in the miner and
 the <code>nTimeout</code> change in the DO-NOT-MERGE commit is inert.
 
-== Resolution A: base-version supermajority activation (proven, recommended) ==
+== Resolution A: base-version supermajority activation (recommended) ==
 
 The collision only exists because BIP9 needs the whole 32-bit field. Dogecoin
 already activates soft forks (BIP34, BIP65, BIP66) without versionbits, by
@@ -196,8 +198,22 @@ It dates the move from version 3 to version 4 at about 21 months from the first
 block to all blocks and 13 months to half, and says merge-mining pools set the
 base version in their own software. A node that signals by default does not
 change what those pools mine, so each has to change it. An expiry height is
-then years above the start height, where the lock-in floor is 33 hours. No
-expiry height is proposed here.
+then years above the start height. No expiry height is proposed here.
+
+The count is of signalling and not of upgraded nodes. A pool that sets the
+version in its own software and runs a node without the rules counts toward
+the threshold. After the lock-in period that pool's blocks are not downloaded
+by upgraded nodes, as described below, so the share of hashrate cut off there
+is not bounded by 100 blocks in 2000 and can include blocks that were counted.
+Nothing in a header shows which node built it. The lock-in period is the time
+such a pool has to upgrade after the threshold is met, and the floor of one
+window is a minimum and not the value: on the census above the period would be
+set in months. No value is proposed here.
+
+For the same reason the threshold does not give the number the MWEB draft
+asks for, which is the share of hashrate that has to enforce the extension
+block rules for the pool to be safe. 1900 of 2000 is a bound on signalling.
+This document states no bound on enforcement.
 
 Base versions are ordered, so a higher rung signals every lower one. A
 base-version-6 block signals both SegWit (v5) and MWEB (v6). SegWit depends on
@@ -262,6 +278,10 @@ block mined by an unmodified 1.14.9 node that was still a header on the
 upgraded node 90 seconds later and became its tip when submitted by RPC.
 <code>OP_CHECKSIGPQVERIFY</code> adds no such gate, and under it that miner's
 blocks stay valid unless they contain a transaction the new rules reject.
+The branch with the optional extension block adds a second gate: after the
+MWEB lock-in period an upgraded node asks only peers that offer
+<code>NODE_MWEB</code> for a block. A node with SegWit and without MWEB then
+has its blocks held back in the same way.
 
 Under MWEB the two branches disagree. <code>mweb</code> at
 <code>4b699bbab0</code> rejects a block without an extension block as
@@ -275,8 +295,11 @@ with the mask, the expiry height, the count, the lock-in period, the threshold
 and the signalling of <code>mweb</code> ported onto it. It keeps the SegWit
 check in <code>IsMWEBEnabled</code> as well as the one in the latch.
 
-The lock-in period is the notice for the download rule, which is why it has a
-floor of one window above. It has no mainnet value yet. Every branch refuses
+The lock-in period is the notice for both download rules, which is why it has
+a floor of one window above. The mainnet threshold is set. The start heights,
+the expiry heights and the length of the lock-in period are not, on mainnet or
+testnet, and the rule that the shared parameters do not change applies from
+the first start height. Every branch refuses
 to start off regtest with a configured deployment and a shorter period. A unit
 test covers the predicate, and a testnet build with SegWit configured and no
 lock-in was run once and exited with the error.
@@ -388,7 +411,7 @@ height-indexed consensus tree.
 
 == Reference implementation ==
 
-Resolution A is recommended, implemented and tested.
+Resolution A is recommended and implemented, and tested on regtest only.
 
 * Branch <code>feat/phase0-version5-activation</code> carries the SegWit v5 supermajority-latch substrate. Functional test <code>qa/rpc-tests/segwit-version5-activation.py</code> exercises the activation points: inactive below the start height, inactive below the threshold, active after the supermajority, and still active after signalling stops, which is the latch.
 * Branch <code>mweb</code> carries MimbleWimble Extension Blocks layered on the identical substrate at base version 6, with the full peg, spend and relay stack. Functional tests are <code>qa/rpc-tests/mweb-version6-activation.py</code> for the single-node path (activation, peg-in, in-MWEB spend, peg-out, latch, multi-transaction block) and <code>qa/rpc-tests/mweb-p2p-relay.py</code> for two-node compact-block relay of extension blocks and MWEB transactions. The activation predicate lives in <code>src/validation.cpp</code> (<code>IsWitnessEnabled</code> and <code>IsMWEBEnabled</code> to <code>IsSegwitLatched</code> and <code>IsMWEBLatched</code> to <code>IsSuperMajority</code> over <code>GetBaseVersion()</code>), with parameters in <code>src/consensus/params.h</code> and latch fields on <code>CBlockIndex</code> in <code>src/chain.h</code>.
@@ -396,7 +419,7 @@ Resolution A is recommended, implemented and tested.
 * Branch <code>mweb</code> at <code>4b699bbab0</code> carries the same for MWEB, with the rule that MWEB locks in only where SegWit has. Regtest expires SegWit at 4000 and MWEB at 5000, and <code>segwit-activation-expiry.py</code> signals version 6 past 4000 on the chain where SegWit did not lock in and finds MWEB inactive, which fails without the rule. <code>segwit-signalling.py</code> finds version 5 with <code>-signalmweb=0</code> and version 4 once SegWit has expired. MWEB's own expiry height has no boundary test.
 * Branch <code>pqc-opcode-bip341-expiry</code> at <code>bb75e2e820</code> carries the flag deployment for <code>OP_CHECKSIGPQVERIFY</code>: the count of flag <code>0x40</code> with the same latch, start height, expiry height and lock-in period, in <code>IsCheckSigPQLatched</code>. <code>qa/rpc-tests/checksigpq-signalling.py</code> and <code>qa/rpc-tests/checksigpq-expiry.py</code> cover the threshold, the lock-in period, the expiry height, the kept flag and a chain that sets the flag from genesis. Its lock-in period is a field of its own, <code>nCheckSigPQLockIn</code>, with the same floor. 
 * Branch <code>mweb-hardening-ladder</code> at <code>ff9dcde1cb</code> is <code>mweb-consensus-hardening</code> at <code>56b6a57599</code> with the ladder commits of <code>mweb</code> ported onto it, so a block after lock-in may leave the extension block out. Its tests read the MWEB status from <code>getblockchaininfo</code>, since an empty block there has no HogEx. The unit suite passes with <code>mweb-version6-activation.py</code>, <code>mweb-p2p-relay.py</code>, <code>mweb-short-block.py</code>, <code>mweb-recentrejects.py</code>, <code>mweb-changed-body.py</code>, <code>witness-check-lifetime.py</code>, <code>witness-mined.py</code> and the four <code>segwit-</code> tests. The rest of that branch's suite was not run, and <code>segwit-activation-expiry.py</code> was not rerun there without the dependency rule.
-* Branch <code>pqc-opcode-bip341-ladder</code> at <code>51168b11a3</code> merges <code>mweb</code> into that branch, so the ladder and the flag are counted in one binary. In <code>qa/rpc-tests/ladder-and-flag.py</code> a node left to signal mines base version <code>0x46</code> and has SegWit, MWEB and the opcode enforced at block 950, a chain at <code>0x44</code> enforces the opcode and has no MWEB, and a chain at version 6 has MWEB and does not enforce the opcode. The test was not run with the mask or the flag count removed, and no test spends a post-quantum signature on a chain where SegWit and MWEB are active.
+* Branch <code>pqc-opcode-bip341-ladder</code> at <code>c32f4783c0</code> merges <code>mweb</code> into that branch, so the ladder and the flag are counted in one binary. In <code>qa/rpc-tests/ladder-and-flag.py</code> a node left to signal mines base version <code>0x46</code> and has SegWit, MWEB and the opcode enforced at block 950, a chain at <code>0x44</code> enforces the opcode and has no MWEB, and a chain at version 6 has MWEB and does not enforce the opcode. The same node spends a bare ML-DSA-44 output in a block that carries a HogEx and refuses a signature with one bit flipped. The test fails at the <code>0x44</code> chain with the mask removed and at the opcode with the flag count removed. The unit suite and thirteen functional tests pass there.
 
 Resolution B is groundwork only and inert. Branch <code>segwit-split-C</code>
 carries the <code>nAuxPowVersion</code> groundwork (params, chainparams,
