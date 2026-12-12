@@ -119,6 +119,14 @@ The window and threshold are the ones BIP34, BIP65 and BIP66 activated with.
 On mainnet that is 75% of about 33 hours of blocks. On testnet it is 50.1%, so a
 deployment there can lock in with nearly half of the hashrate not signalling.
 
+The three are read from the parameters of the height being checked and the
+state is recomputed from the chain, so changing one moves the height at which
+an earlier deployment applied. They MUST NOT change on a chain once a
+deployment has a start height there, and a later deployment that needs other
+values takes parameters of its own. On mainnet and testnet the lock-in period
+MUST be at least nMajorityWindow. That floor is proposed here and the code does
+not enforce it. The period is shared, so MWEB sets how long it has to be.
+
 For a block at height h, the count is the number of the nMajorityWindow blocks
 ending at h - 1 that are at or above the start height and signal. A block
 signals a version deployment when the low four bits of its base version are at
@@ -156,18 +164,34 @@ spendable by anyone on a chain that dropped them.
   miner:             DeploymentSignalVersion (SetBaseVersion keeps the chain ID intact)
 </pre>
 
-A created block signals for each deployment from its start height until its
-threshold is met or it expires. Its base version is the highest enforcing
-version among those, or 4, with the flag of each flag deployment set. A node
-that has the deployment configured does this with no option set, except on
-regtest where tests choose what they signal, and
-<code>-signaldeployments=0</code> and <code>-signalchecksigpq=0</code> turn it
-off. <code>-blockversion</code> is regtest only and is not the signalling path.
+A created block signals for each deployment from its start height, and stops at
+the expiry height if the threshold has not been met. Once it has been met the
+version or flag is kept in every later block, through the lock-in period and
+after the rules apply, so a node without the rules goes on warning that blocks
+have an unexpected version. The base version of a created block is the highest
+enforcing version among those deployments, or 4. A node that has the deployment
+configured does this with no option set, except on regtest where tests choose
+what they signal. <code>-signaldeployments=0</code> turns it off, and
+<code>-signalmweb=0</code> leaves MWEB out so that a miner signals for SegWit
+alone. <code>-blockversion</code> is regtest only and is not the signalling
+path. The flag is set the same way by <code>-signalchecksigpq</code> on its own
+branch, which does not carry the ladder.
+
+The count is over block headers, so it measures what miners put in them. A
+block built from <code>getblocktemplate</code> signals only if the pool copies
+the template's version, and one built by <code>createauxblock</code> or
+<code>getauxblock</code> takes it from the node. What pool software does with
+the version has not been checked.
 
 Base versions are ordered, so a higher rung signals every lower one. A
-base-version-6 block signals both SegWit (v5) and MWEB (v6), which means MWEB
-cannot meet its threshold before SegWit when both start together. A later soft
-fork that depends on these takes the next rung, up to 15.
+base-version-6 block signals both SegWit (v5) and MWEB (v6). SegWit depends on
+nothing. MWEB requires SegWit, and that is a rule of its own and not a
+consequence of the ordering: the MWEB threshold is met for a block only if the
+SegWit threshold is met for that block or an earlier one. Without it, start or
+expiry heights that differ would let version 6 blocks lock MWEB in alone. A
+created block stops signalling for MWEB once SegWit has expired without
+locking in. A later soft fork that depends on these takes the next rung, up to
+15.
 
 The ladder is the low four bits of the base version, and the count compares
 those bits only. The high four bits are flags, each counted on its own with the
@@ -202,8 +226,8 @@ block, and one without it is rejected as <code>mweb-missing</code>, so every
 block that miner creates is invalid to upgraded nodes while old nodes accept
 it. Under SegWit and <code>OP_CHECKSIGPQVERIFY</code> its blocks stay valid
 unless they contain a transaction the new rules reject. The lock-in period is
-the notice. It has no mainnet value yet, and with none the rules apply to the
-block after the one the threshold is met for.
+the notice, which is why it has a floor of one window above. It has no mainnet
+value yet.
 
 Branch <code>feat/phase0-version5-activation</code> carries the SegWit v5
 substrate with a passing functional test,
@@ -316,9 +340,9 @@ Resolution A is recommended, implemented and tested.
 
 * Branch <code>feat/phase0-version5-activation</code> carries the SegWit v5 supermajority-latch substrate. Functional test <code>qa/rpc-tests/segwit-version5-activation.py</code> exercises the activation points: inactive below the start height, inactive below the threshold, active after the supermajority, and still active after signalling stops, which is the latch.
 * Branch <code>mweb</code> carries MimbleWimble Extension Blocks layered on the identical substrate at base version 6, with the full peg, spend and relay stack. Functional tests are <code>qa/rpc-tests/mweb-version6-activation.py</code> for the single-node path (activation, peg-in, in-MWEB spend, peg-out, latch, multi-transaction block) and <code>qa/rpc-tests/mweb-p2p-relay.py</code> for two-node compact-block relay of extension blocks and MWEB transactions. The activation predicate lives in <code>src/validation.cpp</code> (<code>IsWitnessEnabled</code> and <code>IsMWEBEnabled</code> to <code>IsSegwitLatched</code> and <code>IsMWEBLatched</code> to <code>IsSuperMajority</code> over <code>GetBaseVersion()</code>), with parameters in <code>src/consensus/params.h</code> and latch fields on <code>CBlockIndex</code> in <code>src/chain.h</code>.
-* Branch <code>feat/activation-ladder-flags</code> at <code>8424de333c</code> adds to the SegWit substrate the mask, the expiry height, the count bounded by the start height, the lock-in period and the miner's signalling. <code>qa/rpc-tests/segwit-ladder-flags.py</code> mines a window at base version 4 with <code>0x40</code> set, which leaves SegWit inactive, then 750 blocks at base version 5 with it set, which locks it in. Without the mask the first window activates SegWit. <code>qa/rpc-tests/segwit-activation-expiry.py</code> meets the threshold for the last block below the expiry height on one chain and for the block at it on another, and SegWit activates on the first only. <code>qa/rpc-tests/segwit-version5-activation.py</code> mines version 5 from genesis and finds SegWit inactive at block 848, which is the 749th from the start height, inactive through the 100 blocks of lock-in and active at the next. <code>qa/rpc-tests/segwit-signalling.py</code> runs a node with no <code>-blockversion</code> which mines version 4 below the start height, the signalling version from it to the threshold and version 4 after, and on a second chain returns to version 4 at the expiry height.
-* Branch <code>mweb</code> at <code>fb41c0715d</code> carries the same for MWEB, and the same four tests cover base version 6, with <code>mweb-version6-activation.py</code> and <code>mweb-p2p-relay.py</code> adjusted to the start height and the lock-in period.
-* Branch <code>pqc-opcode-bip341-expiry</code> at <code>373f290a1d</code> carries the flag deployment for <code>OP_CHECKSIGPQVERIFY</code>: the count of flag <code>0x40</code> with the same latch, start height, expiry height and lock-in period, in <code>IsCheckSigPQLatched</code>. <code>qa/rpc-tests/checksigpq-signalling.py</code> and <code>qa/rpc-tests/checksigpq-expiry.py</code> cover the threshold, the lock-in period, the expiry height and a chain that sets the flag from genesis. It is not based on the SegWit branch, so the two counts have not been run in one binary.
+* Branch <code>feat/activation-ladder-flags</code> at <code>31d6aa29b8</code> adds to the SegWit substrate the mask, the expiry height, the count bounded by the start height, the lock-in period and the miner's signalling. <code>qa/rpc-tests/segwit-ladder-flags.py</code> mines a window at base version 4 with <code>0x40</code> set, which leaves SegWit inactive, then 750 blocks at base version 5 with it set, which locks it in. Without the mask the first window activates SegWit. <code>qa/rpc-tests/segwit-activation-expiry.py</code> meets the threshold for the last block below the expiry height on one chain and for the block at it on another, and SegWit activates on the first only. <code>qa/rpc-tests/segwit-version5-activation.py</code> mines version 5 from genesis and finds SegWit inactive at block 848, which is the 749th from the start height, inactive through the 100 blocks of lock-in and active at the next. <code>qa/rpc-tests/segwit-signalling.py</code> runs a node with no <code>-blockversion</code> which mines version 4 below the start height and the signalling version from it, through the lock-in period and after, and on a second chain returns to version 4 at the expiry height.
+* Branch <code>mweb</code> at <code>eeb223b28e</code> carries the same for MWEB, with the rule that MWEB locks in only where SegWit has. Regtest expires SegWit at 4000 and MWEB at 5000, and <code>segwit-activation-expiry.py</code> signals version 6 past 4000 on the chain where SegWit did not lock in and finds MWEB inactive, which fails without the rule. <code>segwit-signalling.py</code> finds version 5 with <code>-signalmweb=0</code> and version 4 once SegWit has expired. MWEB's own expiry height has no boundary test.
+* Branch <code>pqc-opcode-bip341-expiry</code> at <code>6b28c19092</code> carries the flag deployment for <code>OP_CHECKSIGPQVERIFY</code>: the count of flag <code>0x40</code> with the same latch, start height, expiry height and lock-in period, in <code>IsCheckSigPQLatched</code>. <code>qa/rpc-tests/checksigpq-signalling.py</code> and <code>qa/rpc-tests/checksigpq-expiry.py</code> cover the threshold, the lock-in period, the expiry height, the kept flag and a chain that sets the flag from genesis. It is not based on the SegWit branch, so the two counts have not been run in one binary.
 
 Resolution B is groundwork only and inert. Branch <code>segwit-split-C</code>
 carries the <code>nAuxPowVersion</code> groundwork (params, chainparams,
