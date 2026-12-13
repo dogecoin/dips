@@ -173,8 +173,8 @@ https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-bare       4413e1c7c3 
 https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-inhouse    ded8d547c8   verifiers written for this tree, bare output
 https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-strict     8f24c53746   the same, with the scriptSig and separator rules
 https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-mldsa87    9b69403389   the same, with ML-DSA-87
-https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-expiry     bb75e2e820   the same, with activation by flag 0x40 as in dogecoin/dips#13
-https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-hybrid     0724d4e282   the same, with the optional ECDSA check and the low S rule, not proposed
+https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-expiry     e2d961b142   the same, with activation by flag 0x40 as in dogecoin/dips#13
+https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-hybrid     6704686f97   the same, with the optional ECDSA check and the low S rule, not proposed
 </pre>
 
 This document does not choose between two sets of verifiers. The first three branches use PQClean's, with SLH-DSA patched from the round 3 SPHINCS+ code to FIPS 205. Falcon-512 is checked against the round 3 submission's known-answer tests and the other two against the NIST ACVP vectors. <code>pqc-opcode-bip341-inhouse</code> replaces all three with code written for this tree and removes PQClean. Its verdicts on altered ML-DSA-44 and Falcon-512 signatures, keys and messages were recorded while each equalled PQClean's. It also takes a fourth commitment byte, 0x04, for SHRINCS on regtest, which this document does not specify. Only <code>pqc-opcode-bip341-strict</code> enforces the scriptSig rule and the separator rule, in the cases <code>scriptsig_is_fixed</code> and <code>codeseparator</code>. Only <code>pqc-opcode-bip341-mldsa87</code> takes ML-DSA-87, which it checks against the NIST ACVP vectors as it does ML-DSA-44.
