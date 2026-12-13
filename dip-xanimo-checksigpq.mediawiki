@@ -174,6 +174,7 @@ https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-inhouse    ded8d547c8 
 https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-strict     8f24c53746   the same, with the scriptSig and separator rules
 https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-mldsa87    9b69403389   the same, with ML-DSA-87
 https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-expiry     bb75e2e820   the same, with activation by flag 0x40 as in dogecoin/dips#13
+https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-hybrid     0724d4e282   the same, with the optional ECDSA check and the low S rule, not proposed
 </pre>
 
 This document does not choose between two sets of verifiers. The first three branches use PQClean's, with SLH-DSA patched from the round 3 SPHINCS+ code to FIPS 205. Falcon-512 is checked against the round 3 submission's known-answer tests and the other two against the NIST ACVP vectors. <code>pqc-opcode-bip341-inhouse</code> replaces all three with code written for this tree and removes PQClean. Its verdicts on altered ML-DSA-44 and Falcon-512 signatures, keys and messages were recorded while each equalled PQClean's. It also takes a fourth commitment byte, 0x04, for SHRINCS on regtest, which this document does not specify. Only <code>pqc-opcode-bip341-strict</code> enforces the scriptSig rule and the separator rule, in the cases <code>scriptsig_is_fixed</code> and <code>codeseparator</code>. Only <code>pqc-opcode-bip341-mldsa87</code> takes ML-DSA-87, which it checks against the NIST ACVP vectors as it does ML-DSA-44.
@@ -190,7 +191,9 @@ Keys. The branches make a key with the <code>pqkeygen</code> RPC and sign with <
 
 Whether Falcon-512 is accepted outside regtest once FIPS 206 is final.
 
-Whether a two-signature spend should have a standard template, given that only the pairing with Falcon-512 fits.
+Whether an output should be able to require an ECDSA signature as well. One script can check both: the script above with its final <code>OP_1</code> replaced by <code>OP_DUP OP_HASH160</code>, a 20-byte key hash and <code>OP_EQUALVERIFY OP_CHECKSIG</code>, spent by the ECDSA signature and public key pushed beneath the post-quantum ones. It is valid under the rules above and is not standard. A spend then needs a forgery in both schemes, which covers a classical break of an algorithm standardised in 2024, at about 106 bytes a spend. The ECDSA signature is over the existing digest of the same script. Two post-quantum signatures in one script fit only with Falcon-512, so this is the one two-signature form there is with the algorithms accepted off regtest.
+
+<code>pqc-opcode-bip341-hybrid</code> implements it as an option. The script is standard for each algorithm wherever the single-key script is, and a one-input, one-output spend measures 3950 bytes for ML-DSA-44, 7455 for ML-DSA-87, 8129 for SLH-DSA and 1769 for Falcon-512. It adds one consensus rule. An ECDSA signature with S negated is valid for the same key, and relay refuses it where a block does not, so the scriptSig of such a script would not be fixed. On that branch a script that contains the opcode is evaluated with the low S rule while the opcode is enforced, and the negated signature fails. A script that puts <code>OP_CHECKMULTISIG</code> beside the opcode still has a free dummy item, which the branch does not close. This document does not adopt the script or the rule.
 
 == References ==
 
