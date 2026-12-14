@@ -114,7 +114,7 @@ lock-in period are shared by every deployment on the chain.
 <pre>
   window      nMajorityWindow               2000 mainnet, 1000 testnet, 1000 regtest
   threshold   nDeploymentThreshold          1900 mainnet,  750 testnet,  750 regtest
-  lock-in     nDeploymentLockIn             unset on mainnet and testnet, 100 regtest
+  lock-in     nDeploymentLockIn             100 regtest, proposed 129600 mainnet and 20000 testnet
 </pre>
 
 The threshold is 1900 of 2000 on mainnet, which is 95% of about 33 hours of
@@ -198,7 +198,9 @@ It dates the move from version 3 to version 4 at about 21 months from the first
 block to all blocks and 13 months to half, and says merge-mining pools set the
 base version in their own software. A node that signals by default does not
 change what those pools mine, so each has to change it. An expiry height is
-then years above the start height. No expiry height is proposed here.
+then years above the start height. The one proposed is 1,576,800 blocks above
+it, which is about 37 months at the 1,382 blocks a day of that count, against
+the 21.
 
 The count is of signalling and not of upgraded nodes. A pool that sets the
 version in its own software and runs a node without the rules counts toward
@@ -208,7 +210,14 @@ is not bounded by 100 blocks in 2000 and can include blocks that were counted.
 Nothing in a header shows which node built it. The lock-in period is the time
 such a pool has to upgrade after the threshold is met, and the floor of one
 window is a minimum and not the value: on the census above the period would be
-set in months. No value is proposed here.
+set in months. The one proposed is 129,600 blocks, which is about 94 days at
+that rate. By the time it starts 1900 of 2000 blocks signal, so it has to cover
+a pool replacing a node and not a pool changing what it mines. A crawl of
+listening nodes from 8 August to 14 December 2026, which is not published,
+found 11% to 12% of reachable nodes on a release older than 1.14.9 in each
+month from September and 14 of 1,284 nodes that changed version at one address.
+No release was made in that time, so it does not measure how fast nodes move
+after one, and it does not see pools or exchanges that accept no connections.
 
 For the same reason the threshold does not give the number the MWEB draft
 asks for, which is the share of hashrate that has to enforce the extension
@@ -294,9 +303,36 @@ the signalling of <code>mweb</code>, ported onto it from <code>56b6a57599</code>
 
 The lock-in period is the notice for both download rules, which is why it has
 a floor of one window above. The mainnet threshold is set. The start heights,
-the expiry heights and the length of the lock-in period are not, on mainnet or
-testnet, and the rule that the shared parameters do not change applies from
-the first start height. Every branch refuses
+the expiry heights and the length of the lock-in period are proposed below and
+no branch configures them off regtest. The rule that the shared parameters do
+not change applies from the first start height.
+
+<pre>
+             mainnet                           testnet
+  lock-in    129600                            20000
+  start      first multiple of 2000 at least   first multiple of 1000 at least
+             125000 above the height at which  20000 above the height at which
+             the release is tagged             the release is tagged
+  expiry     start + 1576800                   start + 10000000
+</pre>
+
+125,000 blocks are about 90 days on mainnet. The start and expiry heights are
+those of <code>OP_CHECKSIGPQVERIFY</code>, and the lock-in period is the one
+every deployment on the chain shares.
+
+Testnet was at height 68,182,173 on 14 December 2026. The times of 657 of its
+blocks, read from sochain.com, give 100,000 to 380,000 blocks a day from
+September 2025 to 11 July 2026 and 2,100 to 4,400 a day from 24 July, with no
+2000 blocks faster than 4.6 hours in the last 400,000. At the second rate the
+testnet lock-in period is 5 to 9 days and the expiry height is 6 to 13 years
+above the start. At the first a window is under fifteen minutes, so one miner
+producing those blocks meets or withholds the threshold alone, the lock-in
+period is one to five hours and the expiry height is one to three months above
+the start. The testnet values exercise the rules and give no notice if the
+first rate returns. A change to the minimum difficulty rule changes both rates
+and a new testnet needs its own heights.
+
+Every branch refuses
 to start off regtest with a configured deployment and a shorter period. A unit
 test covers the predicate, and a testnet build with SegWit configured and no
 lock-in was run once and exited with the error.
