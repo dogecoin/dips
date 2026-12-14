@@ -183,7 +183,7 @@ This document does not choose between two sets of verifiers. The first three bra
 
 == What this document does not yet specify ==
 
-Activation. The branches enforce from a configured height or by signalling with flag 0x40 in the base version. dogecoin/dips#13 reserves that flag and specifies the count, the lock-in period, the expiry height and what created blocks signal, and <code>pqc-opcode-bip341-expiry</code> implements them for this opcode. Only regtest configures any of these. The heights, the length of the lock-in period and the signalling default on mainnet are undecided.
+Activation. The branches enforce from a configured height or by signalling with flag 0x40 in the base version. dogecoin/dips#13 reserves that flag and specifies the count, the lock-in period, the expiry height and what created blocks signal, and <code>pqc-opcode-bip341-expiry</code> implements them for this opcode. Only regtest configures any of these. dogecoin/dips#13 proposes the lock-in period and the start and expiry heights, and no branch configures them. The signalling default on mainnet is undecided.
 
 Keys. The branches make a key with the <code>pqkeygen</code> RPC and sign with <code>pqsignrawtransaction</code>. The wallet does not hold these keys and there is no derivation scheme. None of the algorithms has public child key derivation.
 
