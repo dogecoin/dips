@@ -167,9 +167,9 @@ A node that does not enforce the rule sees <code>OP_NOP9</code> and accepts ever
 == Reference implementation ==
 
 <pre>
-https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341            d005db065d   PQClean verifiers, P2SH form
+https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341            d005db065d   PQClean verifiers, P2SH form, not proposed
 https://github.com/xanimo/dogecoin/tree/pqc-opcode                   e3e8517150   the BIP143 digest, not proposed
-https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-bare       4413e1c7c3   PQClean verifiers, bare output
+https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-bare       4413e1c7c3   PQClean verifiers, bare output, not proposed
 https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-inhouse    ded8d547c8   verifiers written for this tree, bare output
 https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-strict     8f24c53746   the same, with the scriptSig and separator rules
 https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-mldsa87    9b69403389   the same, with ML-DSA-87
@@ -177,7 +177,7 @@ https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-expiry     e2d961b142 
 https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-hybrid     6704686f97   the same, with the optional ECDSA check and the low S rule, not proposed
 </pre>
 
-This document does not choose between two sets of verifiers. The first three branches use PQClean's, with SLH-DSA patched from the round 3 SPHINCS+ code to FIPS 205. Falcon-512 is checked against the round 3 submission's known-answer tests and the other two against the NIST ACVP vectors. <code>pqc-opcode-bip341-inhouse</code> replaces all three with code written for this tree and removes PQClean. Its verdicts on altered ML-DSA-44 and Falcon-512 signatures, keys and messages were recorded while each equalled PQClean's. It also takes a fourth commitment byte, 0x04, for SHRINCS on regtest, which this document does not specify. Only <code>pqc-opcode-bip341-strict</code> enforces the scriptSig rule and the separator rule, in the cases <code>scriptsig_is_fixed</code> and <code>codeseparator</code>. Only <code>pqc-opcode-bip341-mldsa87</code> takes ML-DSA-87, which it checks against the NIST ACVP vectors as it does ML-DSA-44.
+The verifiers proposed are the ones written for this tree, from <code>pqc-opcode-bip341-inhouse</code> on, and they have had no audit. The first three branches use PQClean's, with SLH-DSA patched from the round 3 SPHINCS+ code to FIPS 205, and are not proposed since PQClean is archived and not maintained. Falcon-512 is checked against the round 3 submission's known-answer tests and the other two against the NIST ACVP vectors. <code>pqc-opcode-bip341-inhouse</code> replaces all three with code written for this tree and removes PQClean. Its verdicts on altered ML-DSA-44 and Falcon-512 signatures, keys and messages were recorded while each equalled PQClean's. It also takes a fourth commitment byte, 0x04, for SHRINCS on regtest, which this document does not specify. Only <code>pqc-opcode-bip341-strict</code> enforces the scriptSig rule and the separator rule, in the cases <code>scriptsig_is_fixed</code> and <code>codeseparator</code>. Only <code>pqc-opcode-bip341-mldsa87</code> takes ML-DSA-87, which it checks against the NIST ACVP vectors as it does ML-DSA-44.
 
 <code>checksigpq_tests</code> is 18 cases on the first branch and 16 on the second, and <code>checksigpq_chain_tests</code> is 6 on each. The functional tests <code>checksigpq.py</code>, <code>checksigpq-activation.py</code>, <code>checksigpq-signalling.py</code> and <code>checksigpq-falcon.py</code> pass on both. An independent build and regtest run of both branches at earlier heads is recorded in the discussion. Those two branches predate the bare form: the script is not standard as a scriptPubKey there, and its check is counted where the output is created as well as where it is spent.
 
