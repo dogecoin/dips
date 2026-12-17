@@ -98,7 +98,7 @@ Where the rule is active and a scriptPubKey, or the redeem script of a P2SH inpu
 
 === Signature operations ===
 
-Each <code>OP_CHECKSIGPQVERIFY</code> counts toward the existing signature operation limits. The count is read from the script's bytes without executing it, as the count for <code>OP_CHECKMULTISIG</code> reads the <code>OP_N</code> before it: when the opcode immediately before is a push of 33 bytes whose first byte names an algorithm in the table, the opcode counts as that algorithm's weight, and otherwise as 20.
+Each <code>OP_CHECKSIGPQVERIFY</code> counts toward the existing signature operation limits. The count is read from the script's bytes without executing it, as the count for <code>OP_CHECKMULTISIG</code> reads the <code>OP_N</code> before it: when the opcode immediately before is a push of 33 bytes whose first byte names an algorithm in the table, the opcode counts as that algorithm's weight. When it is any other push, the opcode counts as 0, since it verifies nothing. Otherwise it counts as 20. A witness script is counted the same way, where there is one.
 
 A scriptSig is counted in the transaction that carries it and a P2SH redeem script in the transaction that spends it, as the existing rules count them. A scriptPubKey's <code>OP_CHECKSIGPQVERIFY</code> is counted in the transaction that spends the output and not in the one that creates it. Its other signature operations are counted where it is created, as now.
 
@@ -128,7 +128,9 @@ A node cannot refuse to relay the creation of an output locked to an algorithm i
 
 The bare form binds the key by the 256-bit commitment and nothing weaker. Its check is counted where it is spent because that is the block whose validation runs the verifier.
 
-The weight cannot be understated. A push immediately before the opcode is the top stack item when the opcode runs, so the commitment that is counted is the commitment that selects the verifier, and any other arrangement counts as the heaviest.
+The weight cannot be understated. A push immediately before the opcode is the top stack item when the opcode runs, so the commitment that is counted is the commitment that selects the verifier, and any other arrangement counts as the heaviest. A push that names no algorithm counts as 0 because a soft fork may only count more than the rule before it: had it counted as 20, an algorithm defined later could never weigh less than 20. A later algorithm heavier than 20 raises the count for the other arrangements, which is also stricter.
+
+The opcode runs in a witness script as it does in any other, so it is counted there, since a check no limit counts could be repeated without bound. This document does not propose segwit.
 
 The opcode fails after an executed <code>OP_CODESEPARATOR</code>, so the script code is the whole script and a signature commits to all of it. BIP342 commits to the separator's position instead.
 
