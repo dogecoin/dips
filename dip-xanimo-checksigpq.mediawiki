@@ -98,7 +98,7 @@ Where the rule is active and a scriptPubKey, or the redeem script of a P2SH inpu
 
 === Signature operations ===
 
-Each <code>OP_CHECKSIGPQVERIFY</code> counts toward the existing signature operation limits. The count is read from the script's bytes without executing it, as the count for <code>OP_CHECKMULTISIG</code> reads the <code>OP_N</code> before it: when the opcode immediately before is a push of 33 bytes whose first byte names an algorithm in the table, the opcode counts as that algorithm's weight. When it is any other push, the opcode counts as 0, since it verifies nothing. Otherwise it counts as 20. A witness script is counted the same way, where there is one.
+Each <code>OP_CHECKSIGPQVERIFY</code> counts toward the existing signature operation limits. The count is read from the script's bytes without executing it, as the count for <code>OP_CHECKMULTISIG</code> reads the <code>OP_N</code> before it: when the opcode immediately before is a push of 33 bytes whose first byte names an algorithm in the table, the opcode counts as that algorithm's weight. When it is any other opcode from 0x00 to 0x4e, which are the pushes that carry their data in the script, the opcode counts as 0, since it verifies nothing. Otherwise it counts as 20, and that includes <code>OP_1NEGATE</code> and <code>OP_1</code> to <code>OP_16</code>. A witness script is counted the same way, where there is one.
 
 A scriptSig is counted in the transaction that carries it and a P2SH redeem script in the transaction that spends it, as the existing rules count them. A scriptPubKey's <code>OP_CHECKSIGPQVERIFY</code> is counted in the transaction that spends the output and not in the one that creates it. Its other signature operations are counted where it is created, as now.
 
