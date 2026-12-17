@@ -47,18 +47,19 @@ No item is removed from the stack.
 === Algorithms ===
 
 <pre>
-byte  algorithm            public key  signature  sigops  accepted
-0x01  Falcon-512           897         666        1       regtest only
-0x02  SLH-DSA-SHA2-128s    32          7856       20      yes
-0x03  ML-DSA-44            1312        2420       3       yes
-0x05  ML-DSA-87            2592        4627       8       yes
+byte  algorithm            public key  signature    sigops  accepted
+0x01  Falcon-512           897         666          1       regtest only
+0x02  SLH-DSA-SHA2-128s    32          7856         20      yes
+0x03  ML-DSA-44            1312        2420         3       yes
+0x04  SHRINCS              48          548 to 5777  14      regtest only
+0x05  ML-DSA-87            2592        4627         8       yes
 </pre>
-
-0x04 is not assigned.
 
 ML-DSA-44 and ML-DSA-87 are FIPS 204 and SLH-DSA-SHA2-128s is FIPS 205, each in its pure (not pre-hashed) form. They are verified with the context string <code>dogecoin-checksigpq-v1</code>, which is 22 ASCII bytes, and the 32-byte digest as the message.
 
 Falcon-512 has no context parameter. Its message is the byte 0x00, the byte 0x16, the 22 bytes of the context string and then the 32-byte digest, which is the framing FIPS 204 and FIPS 205 apply to their own message. Only the padded 666-byte signature encoding is accepted. Falcon-512 is accepted on regtest only until FIPS 206 is published.
+
+SHRINCS is the draft at https://github.com/SHRINCS/shrincs-bip as of f6ec72bce4835a4b881a759c464c34c1aeb6d7a8, verified with the same context string and the 32-byte digest as the message. The first byte of a signature fixes its length. 255 is the stateless signature of 5777 bytes, which is SLH-DSA with n = 16, d = 5, h' = 9, a = 13 and k = 10. A lower byte b is a stateful signature at depth 255 - b, of 531 + ceil(min(depth, 64) / 8) + 16 × depth bytes, which is 548 to 4619. For the stack S is 5777, so s is 12: the items hold the signature and its hash-type byte in 520-byte pieces and a remainder, each item after that is empty, and an empty first item fails. SHRINCS is accepted on regtest only while the draft is not final.
 
 A key or a signature of any other length than the one listed fails. An ML-DSA signature fails when a coefficient of z is γ1 - β or more in absolute value, when the hint positions of one polynomial are not strictly ascending, when a hint count is below the count before it or above ω, or when a hint byte after the last position is not zero. A Falcon-512 key fails unless its first byte is 0x09 and each of its 512 coefficients is below 12289. A Falcon-512 signature fails unless its first byte is 0x39, and it fails when a coefficient is encoded as -0 or is above 2047, when a bit left over in the last byte of the compressed coefficients is set or when a padding byte is not zero. SLH-DSA has no encoding rule beyond the two lengths.
 
@@ -102,7 +103,7 @@ Each <code>OP_CHECKSIGPQVERIFY</code> counts toward the existing signature opera
 
 A scriptSig is counted in the transaction that carries it and a P2SH redeem script in the transaction that spends it, as the existing rules count them. A scriptPubKey's <code>OP_CHECKSIGPQVERIFY</code> is counted in the transaction that spends the output and not in the one that creates it. Its other signature operations are counted where it is created, as now.
 
-The weights follow verification time. On one x86_64 core, parsing the key and the signature each time, a verification takes 1.0 times an ECDSA verification in libsecp256k1 for Falcon-512, 2.5 to 2.7 times for ML-DSA-44, 7.0 to 7.4 for ML-DSA-87 and 15.7 to 16.3 for SLH-DSA, and each weight is at or above its figure. For a transaction of single-key spends the block size binds first: 20000 signature operations are 6666 ML-DSA-44 checks or 1000 SLH-DSA checks, where a block holds 260 and 124 such spends. The weights bind for a script that runs the opcode many times over one signature, which leaving the stack as it was allows.
+The weights follow verification time. On one x86_64 core, parsing the key and the signature each time, a verification takes 1.0 times an ECDSA verification in libsecp256k1 for Falcon-512, 2.5 to 2.7 times for ML-DSA-44, 7.0 to 7.4 for ML-DSA-87 and 15.7 to 16.3 for SLH-DSA, and each weight is at or above its figure. SHRINCS is weighed at 14 by its stateless signature, which any key can make and which is SLH-DSA over 5 layers where SLH-DSA-SHA2-128s has 7, and its verification time is not measured. For a transaction of single-key spends the block size binds first: 20000 signature operations are 6666 ML-DSA-44 checks or 1000 SLH-DSA checks, where a block holds 260 and 124 such spends. The weights bind for a script that runs the opcode many times over one signature, which leaving the stack as it was allows.
 
 === Standardness ===
 
@@ -110,7 +111,7 @@ These are relay policy and not consensus.
 
 A spend of a commitment that is not accepted is not relayed (<code>SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PQ</code>).
 
-The script above is a standard scriptPubKey once the opcode is enforced, and for Falcon-512 only where Falcon-512 is accepted, since before then anyone can spend the output. An input that spends it, or a P2SH input whose scriptSig is push only and ends in exactly that script, may have a scriptSig of up to 8100 bytes where other inputs may be 1650.
+The script above is a standard scriptPubKey once the opcode is enforced, and for Falcon-512 and SHRINCS only where each is accepted, since before then anyone can spend the output. An input that spends it, or a P2SH input whose scriptSig is push only and ends in exactly that script, may have a scriptSig of up to 8100 bytes where other inputs may be 1650.
 
 == Rationale ==
 
@@ -203,7 +204,7 @@ https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-expiry     e2d961b142 
 https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-hybrid     6704686f97   the same, with the optional ECDSA check and the low S rule, not proposed
 </pre>
 
-The verifiers proposed are the ones written for this tree, from <code>pqc-opcode-bip341-inhouse</code> on. They have had no audit and no review from outside the project. The first three branches use PQClean's, with SLH-DSA patched from the round 3 SPHINCS+ code to FIPS 205, and are not proposed since PQClean is archived and not maintained. Falcon-512 is checked against the round 3 submission's known-answer tests and the other two against the NIST ACVP vectors. <code>pqc-opcode-bip341-inhouse</code> replaces all three with code written for this tree and removes PQClean. Its verdicts on altered ML-DSA-44 and Falcon-512 signatures, keys and messages were recorded while each equalled PQClean's. It also takes a fourth commitment byte, 0x04, for SHRINCS on regtest, which this document does not specify. Only <code>pqc-opcode-bip341-strict</code> enforces the scriptSig rule and the separator rule, in the cases <code>scriptsig_is_fixed</code> and <code>codeseparator</code>. Only <code>pqc-opcode-bip341-mldsa87</code> takes ML-DSA-87, which it checks against the NIST ACVP vectors as it does ML-DSA-44.
+The verifiers proposed are the ones written for this tree, from <code>pqc-opcode-bip341-inhouse</code> on. They have had no audit and no review from outside the project. The first three branches use PQClean's, with SLH-DSA patched from the round 3 SPHINCS+ code to FIPS 205, and are not proposed since PQClean is archived and not maintained. Falcon-512 is checked against the round 3 submission's known-answer tests and the other two against the NIST ACVP vectors. <code>pqc-opcode-bip341-inhouse</code> replaces all three with code written for this tree and removes PQClean. Its verdicts on altered ML-DSA-44 and Falcon-512 signatures, keys and messages were recorded while each equalled PQClean's. It also takes the commitment byte 0x04, for SHRINCS on regtest. Only <code>pqc-opcode-bip341-strict</code> enforces the scriptSig rule and the separator rule, in the cases <code>scriptsig_is_fixed</code> and <code>codeseparator</code>. Only <code>pqc-opcode-bip341-mldsa87</code> takes ML-DSA-87, which it checks against the NIST ACVP vectors as it does ML-DSA-44.
 
 The harness and its record are https://github.com/xanimo/pqfuzz at 20968c7. At e2d961b142 each verifier was run beside a second implementation on the same inputs under libFuzzer with AddressSanitizer and UndefinedBehaviorSanitizer for 28800 seconds, and a differing verdict stops the run. ML-DSA-44 and ML-DSA-87 were compared with mldsa-native at dc29c507 over 57154298 and 27840497 inputs, Falcon-512 with PQClean at 0586a82 over 74138711 and SLH-DSA with slhdsa-c at 4d41884 over 15099607. No verdict differed. ML-DSA key generation and signing were compared byte for byte with mldsa-native over 1162323 and 575933 seeds and no output differed. The inputs kept by the run reach every line of the four verify functions but one, and every branch but six, each of which is a length check that an earlier check or the harness makes unreachable.
 
