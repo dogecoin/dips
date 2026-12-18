@@ -1,0 +1,135 @@
+<pre>
+  DIP: (unassigned, do not self-assign; editor will number)
+  Layer: Consensus (soft fork)
+  Title: Claims for outputs locked to a hash
+  Author: xanimo <bluezr@dogecoin.com>
+  Comments-URI: https://github.com/dogecoin/dogecoin/discussions/4123
+  Status: Draft
+  Type: Standards Track
+  Created: 2026-12-17
+  License: BSD-2-Clause
+  Requires: OP_CHECKSIGPQVERIFY (dogecoin/dips#12)
+  Replaces: (none)
+</pre>
+
+Draft for discussion. This specifies a rule under which an output locked to the hash of a public key or of a script is spent only to a destination that its owner fixed on chain beforehand, so that publishing the key in the spend gives an attacker who can break ECDSA nothing to take. It is implemented on regtest only. The depth, the fee allowance and the activation are not proposed.
+
+== Abstract ==
+
+A claim is 80 bytes in an <code>OP_RETURN</code> output that commit to the public key or redeem script behind a hashed output and to a destination script, and that only someone who knows the key or script can make. From an activation height, an input that spends a pay-to-pubkey-hash or pay-to-script-hash output is valid only if a claim for it is buried at least N blocks and the transaction pays that claim's destination the value of the input less a bounded fee. An output locked with <code>OP_CHECKSIGPQVERIFY</code> to an accepted algorithm is exempt.
+
+== Motivation ==
+
+An output that pays to a hash keeps its public key or redeem script unpublished until it is spent, so an attacker with a quantum computer has nothing to work on while it rests. The spend publishes the key in the mempool, and an attacker who recovers the private key before the spend confirms can replace it with a spend of their own. An owner who moves such an output to a post-quantum key by an ordinary spend is exposed for that interval.
+
+Measured on mainnet at height 6467423, 4219963 public key hashes holding 42.50 billion DOGE and 585685 script hashes holding 1.21 billion have never been spent from, which is 27.9% of the spendable supply. These are the outputs this rule protects. The other 72.1% is behind a key or script that is already public, and this rule does nothing for it.
+
+== Specification ==
+
+=== The claim ===
+
+Let x be the serialized public key of a pay-to-pubkey-hash output or the redeem script of a pay-to-script-hash output, and let s be a destination scriptPubKey. A claim is three values:
+
+ t   = the first 14 bytes of SHA256("pq-rescue/tag" || x)
+ d   = SHA256(s)
+ mac = SHA256("pq-rescue/mac" || x || d)
+
+The strings are ASCII without a terminator. The claim is carried in an output whose scriptPubKey is <code>OP_RETURN</code> followed by one push, and nothing after it, of exactly 80 bytes: the two bytes 0x50 0x51, then t, d and mac. An output of any other form is not a claim. The transaction that carries a claim is under no other rule of this document and needs no signature from the owner of x.
+
+=== The claim index ===
+
+A node records every claim in every block it connects, in the order of the chain: by block, then by transaction in the block, then by output in the transaction. A claim is honoured for a block only if the block that carries it is an ancestor of that block.
+
+For a value x and a block, the claim of x is the first claim in that order, among those with tag t(x) in the ancestors of the block, whose mac equals SHA256("pq-rescue/mac" || x || d) for its own d. A claim whose mac does not match is passed over. x has no claim if there is none.
+
+=== The spend ===
+
+Let H be the activation height, N the claim depth and F the fee allowance. In a block at height H or above, each transaction other than the coinbase is checked as follows, in addition to every existing rule.
+
+An input is a rescued input when the output it spends is pay-to-pubkey-hash or pay-to-script-hash and it is not exempt. An input is exempt when <code>OP_CHECKSIGPQVERIFY</code> is enforced in the block, the output is pay-to-script-hash and its redeem script is the script that locks an output to a key of an algorithm the chain accepts, as dogecoin/dips#12 defines it.
+
+For each rescued input:
+
+# Let x be the data of the last push of the scriptSig. If the scriptSig does not parse, or HASH160(x) is not the hash in the output, fail.
+# If x has no claim for this block, fail.
+# If the height of this block less the height of the block that carries the claim is below N, fail.
+# The input is claimed for the claim's d.
+
+Then, over the whole transaction:
+
+# For each d, let V be the sum of the values of the inputs claimed for it and A the sum over the same inputs of min(value, F). Let P be the sum of the values of the outputs whose scriptPubKey hashes by SHA256 to d. If P is below V - A, fail.
+# Let E be the sum of the values of the outputs that pay no claimed d, plus P - V for each d where P is above V. Let U be the sum of the values of the inputs that are not claimed. If E is above U, fail.
+
+A transaction with no rescued input passes.
+
+=== Parameters ===
+
+H, N and F are not proposed. The reference branch has N at 1440 and F at 1 DOGE as placeholders and sets H on regtest only.
+
+== Rationale ==
+
+The tag indexes the claim and reveals nothing about the output, since it is a different hash of x from the one in the scriptPubKey. It is 14 bytes so that the claim is 80 bytes, which is the standard size of a data carrier, and nothing rests on its collision resistance, since a claim counts only if its mac matches.
+
+The mac cannot be computed without x. Until x is published only its owner can make a claim that will be honoured, and a third party who sees t in the mempool and has a claim of their own mined first gains nothing, since that claim is passed over. An attacker who learns x from the spend can make claims that match, and they are later than the owner's.
+
+The claim binds a destination and not a transaction. It covers every output locked by x, including those that arrive after it, and a spend that does not confirm can be rebuilt. Once x is public an attacker who can sign for it can make only transactions that pay the owner's destination.
+
+What a transaction withholds from a destination can only be fee, and it is at most F for each rescued input whatever the size of the transaction. It is also at most the value of the input, so dust paid to the address does not raise the allowance. The second total keeps what is withheld from one destination from being paid to another, and keeps it out of any other output.
+
+The depth is there for reorganisations. Without it a miner who sees the spend could mine an earlier block that carries a claim of their own. With it they must replace more than N blocks, so N is chosen against what a merge-mined majority could reorganise and not against confirmation times.
+
+Nothing limits the number of claims under one tag, since a limit would let an attacker fill it ahead of the owner. Filling it costs the attacker fees.
+
+An output locked with <code>OP_CHECKSIGPQVERIFY</code> is exempt only where the opcode is enforced and the algorithm is accepted. Elsewhere such an output is spent by anyone who has seen its redeem script, so it is treated as any other hashed output and needs a claim.
+
+The existing signature check is kept. It proves nothing once x is public, and keeping it changes no existing script path.
+
+== What the rule does not do ==
+
+It does not protect an output whose x is already public. Anyone can compute t and a matching mac for it, so its claim is whoever's is first. That is every reused address, every pay-to-pubkey output and every bare multisig, which hold 113.14 billion DOGE at the height above, 101.91 billion of it in 200 addresses. An x that has left the wallet without reaching the chain is also public: an extended public key given to a server, a key in a signed message or a redeem script shared with cosigners.
+
+It does not check that the destination is post-quantum. d is the hash of a script.
+
+It does not raise the security of the output above the 160-bit hash that locks it. An attacker who finds an x' with the same hash and a key they control can claim under t(x').
+
+A claim to a wrong destination is permanent, as a payment to a wrong address is.
+
+The transaction that carries a claim must not publish x. Paying its fee from the address being rescued does.
+
+== Backwards compatibility ==
+
+This is a soft fork: every block valid under it is valid without it. A node that does not enforce it accepts spends of hashed outputs with no claim, which enforcing nodes reject.
+
+From H a hashed output cannot be spent until N blocks after its claim, and a wallet that does not make claims cannot spend its hashed outputs at all. Every wallet, exchange and service that spends pay-to-pubkey-hash or pay-to-script-hash outputs is affected, and a script whose spend does not end in a push of x, or whose outputs cannot be fixed in advance, cannot satisfy the rule as written.
+
+== Reference implementation ==
+
+https://github.com/xanimo/dogecoin/tree/pqc-checksigpq at e02d085bb3, in <code>src/pqrescue.cpp</code> and <code>CheckPQRescue</code> in <code>src/validation.cpp</code>, with <code>doc/pq-rescue.md</code>. The rule is off unless <code>-pqrescueheight</code> sets a height, which only regtest permits, and <code>-pqrescuedepth</code> sets N there. Claims are indexed on regtest only.
+
+The functional test <code>pqrescue.py</code> covers a spend below the height, a spend with no claim, a claim that is too shallow, a spend to another destination, a reorganisation that removes a claim, a restart, an earlier claim on an abandoned branch and a reindex. <code>pqrescue-falcon.py</code> moves an output locked to Falcon-512 by a claim on a chain that does not accept Falcon-512, and a spend to another destination is refused.
+
+That branch carries an earlier form of the opcode than dogecoin/dips#12 proposes. Its exemption reads the pay-to-script-hash form only. The bare output of dogecoin/dips#12 is not a hashed output, so the rule does not reach it.
+
+== What this document does not yet specify ==
+
+The height H, the depth N and the allowance F.
+
+The cost of finding a claim. Claims under a tag stay on chain, and each block can spend under as many tags as it has room for, so claims bought once slow every later block that reads them: 100000 under one tag measured 130 ms. Recording the claim found for an x once a spend under it confirms, and reading the rest only when that claim's block is not an ancestor, would bound it. The reference branch does not do this.
+
+Whether activation is one height or the two phases of BIP 361, the first of which stops new payments to outputs that are not post-quantum.
+
+What becomes of outputs whose key is already public and that are not moved while ECDSA holds. Refusing them a claim needs an index of every x published before activation, which is about 112 million entries at the height above.
+
+Scripts whose spend cannot name its outputs in advance.
+
+== References ==
+
+* dogecoin/dips#12, OP_CHECKSIGPQVERIFY
+* BIP 361, Post Quantum Migration and Legacy Signature Sunset
+* Bonneau and Miller, Fawkescoin: A cryptocurrency without public-key cryptography
+* Ruffing, commit, delay and reveal, bitcoin-dev, 2018
+* Stewart, Ilie, Zamyatin, Werner, Torshizi and Knottenbelt, Committing to quantum resistance, 2018
+
+== Copyright ==
+
+This document is licensed under the 2-clause BSD license.
