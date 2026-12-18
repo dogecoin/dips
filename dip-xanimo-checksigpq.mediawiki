@@ -93,6 +93,12 @@ The script that locks an output to a key is the commitment push, <code>OP_CHECKS
 
 The script is the scriptPubKey, and the scriptSig that spends it is the pushes of the signature and the public key. The same script is permitted as a P2SH redeem script and that form is not recommended, since its 160-bit hash is weaker than the signatures. P2WSH would bind the script by 256 bits and needs segwit.
 
+=== The address ===
+
+An address for the output is the Bech32m encoding of BIP350 of the 33-byte commitment, with the prefix <code>dpq</code> on mainnet, <code>tdpq</code> on testnet and <code>rdpq</code> on regtest. The data is the commitment alone, regrouped into values of 5 bits with zero padding, and there is no version before it, so the string is 63 characters on mainnet and is not a witness address of BIP173 or BIP350. A decoder rejects data that is not 33 bytes and padding that is not zero.
+
+The sender builds the script above from the commitment. A sender must not pay an address whose algorithm byte it does not know or the chain does not accept, or any address before the rule is active, since anyone can spend such an output.
+
 === The scriptSig ===
 
 Where the rule is active and a scriptPubKey, or the redeem script of a P2SH input, contains <code>OP_CHECKSIGPQVERIFY</code> as an opcode, the input fails unless its scriptSig is push only, every push in it is the shortest that carries its data, and exactly one item is on the stack when evaluation ends. This holds whether or not the opcode is executed and whatever the commitment is.
@@ -221,7 +227,11 @@ Four things are checked other than by running inputs, and <code>checks/REPORT.md
 
 Activation. The branches enforce from a configured height or by signalling with flag 0x40 in the base version. dogecoin/dips#13 reserves that flag and specifies the count, the lock-in period, the expiry height and what created blocks signal, and <code>pqc-opcode-bip341-expiry</code> implements them for this opcode. Only regtest configures any of these. dogecoin/dips#13 proposes the lock-in period and the start and expiry heights, and no branch configures them. A created block signals by default from the start height, and <code>-signalchecksigpq=0</code> turns that off.
 
-Keys. The branches make a key with the <code>pqkeygen</code> RPC and sign with <code>pqsignrawtransaction</code>. The wallet does not hold these keys and there is no derivation scheme. None of the algorithms has public child key derivation, so a scheme for these keys can be hardened only: each child key is generated from a seed derived from the parent secret, and a wallet that holds no secret cannot derive the next address. Such a wallet can be given commitments in advance, which are 33 bytes each and publish no key. The scheme is left to a separate document.
+Keys in a wallet. The reference branch derives keys from a seed and does not store them: the wallet holds no post-quantum key, and <code>sendtoaddress</code> does not take the address.
+
+Derivation on that branch is hardened only, after SLIP-0010 for ed25519. The master node is HMAC-SHA512 keyed with the ASCII string <code>Dogecoin PQ seed</code> over a seed of 16 to 64 bytes, and its first 32 bytes are the key and its last 32 the chain code. Child i of a node, for i below 2^31, is HMAC-SHA512 keyed with the chain code over the byte 0x00, the key and i + 2^31 as 4 bytes big-endian, split the same way. The key pair of an algorithm at a node is generated from the first 48 bytes of HMAC-SHA512 keyed with the chain code over the byte 0x01, the key and the algorithm byte, of which ML-DSA reads the first 32. This document does not fix the levels of a path.
+
+None of the algorithms has public child key derivation, so a wallet that holds no secret cannot derive the next address. It can be given commitments in advance, which are 33 bytes each and publish no key, and <code>pqcommitments</code> lists them for a run of children. A scheme with public derivation would be another algorithm.
 
 Outputs locked to ECDSA keys. This document changes no rule for them and takes no position on those whose key is already published.
 
