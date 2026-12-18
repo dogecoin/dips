@@ -93,12 +93,6 @@ The script that locks an output to a key is the commitment push, <code>OP_CHECKS
 
 The script is the scriptPubKey, and the scriptSig that spends it is the pushes of the signature and the public key. The same script is permitted as a P2SH redeem script and that form is not recommended, since its 160-bit hash is weaker than the signatures. P2WSH would bind the script by 256 bits and needs segwit.
 
-=== The address ===
-
-An address for the output is the Bech32m encoding of BIP350 of the 33-byte commitment, with the prefix <code>dpq</code> on mainnet, <code>tdpq</code> on testnet and <code>rdpq</code> on regtest. The data is the commitment alone, regrouped into values of 5 bits with zero padding, and there is no version before it, so the string is 63 characters on mainnet and is not a witness address of BIP173 or BIP350. A decoder rejects data that is not 33 bytes and padding that is not zero.
-
-The sender builds the script above from the commitment. A sender must not pay an address whose algorithm byte it does not know or the chain does not accept, or any address before the rule is active, since anyone can spend such an output.
-
 === The scriptSig ===
 
 Where the rule is active and a scriptPubKey, or the redeem script of a P2SH input, contains <code>OP_CHECKSIGPQVERIFY</code> as an opcode, the input fails unless its scriptSig is push only, every push in it is the shortest that carries its data, and exactly one item is on the stack when evaluation ends. This holds whether or not the opcode is executed and whatever the commitment is.
@@ -209,7 +203,6 @@ https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-mldsa87           9b69
 https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-expiry            e2d961b142   the same, with activation by flag 0x40 as in dogecoin/dips#13
 https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-hybrid            6704686f97   the same, with the optional ECDSA check and the low S rule, not proposed
 https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-initpq-when-run   131cc0f9f1   pqc-opcode-bip341-expiry with witness scripts counted and no weight for a push that names no algorithm and SHRINCS as draft BIP 363, weighed at 16
-https://github.com/xanimo/dogecoin/tree/review/pq-hd-address                96527b1685   the same, with keys derived from a seed and the address
 </pre>
 
 The verifiers proposed are the ones written for this tree, from <code>pqc-opcode-bip341-inhouse</code> on. They have had no audit and no review from outside the project. The first three branches use PQClean's, with SLH-DSA patched from the round 3 SPHINCS+ code to FIPS 205, and are not proposed since PQClean is archived and not maintained. Falcon-512 is checked against the round 3 submission's known-answer tests and the other two against the NIST ACVP vectors. <code>pqc-opcode-bip341-inhouse</code> replaces all three with code written for this tree and removes PQClean. Its verdicts on altered ML-DSA-44 and Falcon-512 signatures, keys and messages were recorded while each equalled PQClean's. It also takes the commitment byte 0x04, for SHRINCS on regtest. Only <code>pqc-opcode-bip341-strict</code> enforces the scriptSig rule and the separator rule, in the cases <code>scriptsig_is_fixed</code> and <code>codeseparator</code>. Only <code>pqc-opcode-bip341-mldsa87</code> takes ML-DSA-87, which it checks against the NIST ACVP vectors as it does ML-DSA-44.
@@ -228,11 +221,7 @@ Four things are checked other than by running inputs, and <code>checks/REPORT.md
 
 Activation. The branches enforce from a configured height or by signalling with flag 0x40 in the base version. dogecoin/dips#13 reserves that flag and specifies the count, the lock-in period, the expiry height and what created blocks signal, and <code>pqc-opcode-bip341-expiry</code> implements them for this opcode. Only regtest configures any of these. dogecoin/dips#13 proposes the lock-in period and the start and expiry heights, and no branch configures them. A created block signals by default from the start height, and <code>-signalchecksigpq=0</code> turns that off.
 
-Keys in a wallet. The reference branch derives keys from a seed and does not store them: the wallet holds no post-quantum key, and <code>sendtoaddress</code> does not take the address.
-
-Derivation on that branch is hardened only, after SLIP-0010 for ed25519. The master node is HMAC-SHA512 keyed with the ASCII string <code>Dogecoin PQ seed</code> over a seed of 16 to 64 bytes, and its first 32 bytes are the key and its last 32 the chain code. Child i of a node, for i below 2^31, is HMAC-SHA512 keyed with the chain code over the byte 0x00, the key and i + 2^31 as 4 bytes big-endian, split the same way. The key pair of an algorithm at a node is generated from the first 48 bytes of HMAC-SHA512 keyed with the chain code over the byte 0x01, the key and the algorithm byte. ML-DSA reads the first 32 as the seed of ML-DSA.KeyGen_internal. SLH-DSA reads the 48 as SK.seed, SK.prf and PK.seed of slh_keygen_internal. Falcon-512 is the key generation of the Falcon reference code with its SHAKE256 generator seeded with the 48 bytes, which is the key PQClean's falcon-512 gives when those are its random bytes. SHRINCS reads them as SK.seed, SK.prf and PK.seed, and its stateful tree is unbalanced of depth 1, which is the smallest that draft BIP 363 allows. Another tree over the same seed is another key. A SHRINCS key derived this way signs with the stateless signature only: the count of stateful signatures made is not in the seed, so a wallet restored from it would reuse a depth. This document does not fix the levels of a path.
-
-None of the algorithms has public child key derivation, so a wallet that holds no secret cannot derive the next address. It can be given commitments in advance, which are 33 bytes each and publish no key, and <code>pqcommitments</code> lists them for a run of children. A scheme with public derivation would be another algorithm.
+Addresses, key derivation and wallet storage. They are specified in <code>dip-xanimo-pqwallet.mediawiki</code>, which requires this document.
 
 Outputs locked to ECDSA keys. This document changes no rule for them and takes no position on those whose key is already published.
 
