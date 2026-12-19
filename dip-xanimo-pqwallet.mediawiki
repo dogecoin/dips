@@ -30,6 +30,8 @@ dogecoin/dips#12 defines the opcode, the output and the commitment and leaves ke
 
 The seed is the 64 bytes of BIP39: PBKDF2-HMAC-SHA512 over the mnemonic in NFKD with the salt <code>mnemonic</code> followed by the passphrase in NFKD, for 2048 rounds. It is the single input of both trees.
 
+A wallet with no mnemonic has a 32-byte HD master key, which it gives to BIP32 as the seed of its secp256k1 tree. Those 32 bytes are its seed here too.
+
 The secp256k1 master key is that of BIP32, which is HMAC-SHA512 keyed with the ASCII string <code>Bitcoin seed</code> over the seed.
 
 The post-quantum master node is HMAC-SHA512 keyed with the ASCII string <code>Dogecoin PQ seed</code> over the seed. Its first 32 bytes are the key and its last 32 the chain code.
@@ -101,7 +103,7 @@ The second is f5f68e3b4c to 4dbd99fdd2 of dogecoin/dogecoin#3870 picked onto the
 
 <code>test_dogecoin</code> is 370 cases on the first branch, 372 on the second, 375 on the third and 377 on the fourth, and without <code>--with-bip39</code> the fourth is 374. The fifth and sixth are 377 and 374 as the fourth is. The functional tests <code>checksigpq*.py</code> are 6 on the first two, 7 on the third and 8 from the fourth on, and all pass. <code>pqkeys_tests</code> has the BIP350 vectors. <code>pq_key_bip39_seed</code> checks the key of each of the five algorithms at index 0 against the seed of a mnemonic with a passphrase, checks that the seed without the passphrase gives other keys, and reads each key back from its cached record. <code>checksigpq-wallet.py</code> compares addresses with <code>pqkeygen</code> at the path, pays them from another wallet and spends them, before and after the wallet is encrypted. On the sixth branch <code>pq_key_path</code> and <code>checksigpq-wallet.py</code> check the change key against <code>m/44'/3'/alg'/0'/1'/0'</code>, and <code>checksigpq-signalling.py</code> asks for an address one block before the opcode is enforced and after it. The fifth branch derives 5 keys ahead unless <code>-pqlookahead</code> says otherwise. The builds have no GUI, so the Qt code of dogecoin/dogecoin#3870 is not compiled.
 
-A wallet with no mnemonic uses its 32-byte HD master key as the seed. dogecoin/dogecoin#3870 takes a mnemonic through the Qt dialog only, so the functional test runs on a wallet without one and the mnemonic is covered by the unit test.
+dogecoin/dogecoin#3870 takes a mnemonic through the Qt dialog only: <code>dogecoind</code> started with <code>-bip39mnemonic</code> makes a wallet with no HD seed, which <code>getnewpqaddress</code> refuses. So the functional test runs on a wallet without a mnemonic and the mnemonic is covered by the unit test.
 
 dogecoin/dogecoin#3870 passed no passphrase to the seed in f5f68e3b4c and marked it to do. At 4dbd99fdd2 it passes the extra word wherever the wallet makes the seed, and the post-quantum master takes the same call.
 
