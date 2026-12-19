@@ -1,0 +1,249 @@
+<pre>
+  DIP: (unassigned, do not self-assign; editor will number)
+  Layer: Consensus (soft fork)
+  Title: OP_CHECKSIGPQVERIFY
+  Author: xanimo <bluezr@dogecoin.com>
+  Comments-URI: https://github.com/dogecoin/dogecoin/discussions/4123
+  Status: Draft
+  Type: Standards Track
+  Created: 2026-12-06
+  License: BSD-2-Clause
+  Requires: (none)
+  Replaces: (none)
+</pre>
+
+Draft for discussion. This specifies an opcode that verifies a post-quantum signature over a spend, so that an output can be locked to an ML-DSA or SLH-DSA-SHA2-128s key in place of an ECDSA key. The parts the verifier does not depend on are specified in full. Activation is open and listed as such at the end.
+
+== Abstract ==
+
+<code>OP_CHECKSIGPQVERIFY</code> redefines <code>OP_NOP9</code> (0xb8). It reads a 33-byte key commitment from the top of the stack, which is an algorithm byte followed by the SHA256 of a public key, then the public key and a signature beneath it, and fails the script unless the key matches the commitment and the signature verifies over the spend. The stack is left as it was. A commitment the node does not recognise passes, so a later soft fork can define it.
+
+== Motivation ==
+
+Every Dogecoin output is spent with a secp256k1 signature, which Shor's algorithm breaks. A commitment published in an <code>OP_RETURN</code> records that a post-quantum signature existed and enforces nothing: the coin still moves on the ECDSA key alone. This opcode is the consensus check that lets an output require the post-quantum signature.
+
+== Specification ==
+
+=== The opcode ===
+
+Where the rule is not active, <code>OP_CHECKSIGPQVERIFY</code> is <code>OP_NOP9</code>.
+
+Where it is active, execution is:
+
+# If the stack is empty, fail.
+# Let <code>commitment</code> be the top stack item.
+# If <code>commitment</code> is empty, fail.
+# If <code>commitment</code> is not 33 bytes, or its first byte is not an accepted algorithm, the opcode succeeds and nothing else is checked.
+# If an <code>OP_CODESEPARATOR</code> has been executed in this script, fail.
+# Otherwise take the algorithm's public key size P and signature size S from the table below. Let p = ceil(P / 520) and s = ceil((S + 1) / 520). If the stack holds fewer than 1 + p + s items, fail.
+# The p items beneath the commitment are the public key and the s items beneath those are the signature with its hash-type byte, each in order from the deepest. Every item is exactly 520 bytes except the last of each run, which is the remainder. Any other size fails.
+# If SHA256 of the public key is not bytes 1 to 32 of <code>commitment</code>, fail.
+# Let the hash type be the last byte of the signature run. If it is not one of 0x01, 0x02, 0x03, 0x81, 0x82, 0x83, fail.
+# Compute the digest of the spend for that hash type, with the whole script as the script code. If the digest is undefined, fail.
+# Verify the first S bytes of the signature run against the public key and the digest as the algorithm specifies below. If verification fails, fail.
+
+No item is removed from the stack.
+
+=== Algorithms ===
+
+<pre>
+byte  algorithm            public key  signature    sigops  accepted
+0x01  Falcon-512           897         666          1       regtest only
+0x02  SLH-DSA-SHA2-128s    32          7856         20      yes
+0x03  ML-DSA-44            1312        2420         3       yes
+0x04  SHRINCS              48          548 to 5777  16      regtest only
+0x05  ML-DSA-87            2592        4627         8       yes
+</pre>
+
+ML-DSA-44 and ML-DSA-87 are FIPS 204 and SLH-DSA-SHA2-128s is FIPS 205, each in its pure (not pre-hashed) form. They are verified with the context string <code>dogecoin-checksigpq-v1</code>, which is 22 ASCII bytes, and the 32-byte digest as the message.
+
+Falcon-512 has no context parameter. Its message is the byte 0x00, the byte 0x16, the 22 bytes of the context string and then the 32-byte digest, which is the framing FIPS 204 and FIPS 205 apply to their own message. Only the padded 666-byte signature encoding is accepted. Falcon-512 is accepted on regtest only until FIPS 206 is published.
+
+SHRINCS is draft BIP 363 at https://github.com/SHRINCS/shrincs-bip as of cd5a7f96b950672368ef55ba5f4ce85265eec27b, verified with the same context string and the 32-byte digest as the message. The first byte of a signature fixes its length. 255 is the stateless signature of 5777 bytes, which is SLH-DSA with n = 16, d = 5, h' = 9, a = 13 and k = 10. A lower byte b is a stateful signature at depth 255 - b, of 531 + ceil(min(depth, 32) / 8) + 16 × depth bytes, which is 548 to 4615. For the stack S is 5777, so s is 12: the items hold the signature and its hash-type byte in 520-byte pieces and a remainder, each item after that is empty, and an empty first item fails. SHRINCS is accepted on regtest only while the draft is not final. A stateful signature is one-time: two of them at one depth under one key let anyone who sees both forge a third, which no rule here detects, so the signer must never reuse a depth.
+
+A key or a signature of any other length than the one listed fails. An ML-DSA signature fails when a coefficient of z is γ1 - β or more in absolute value, when the hint positions of one polynomial are not strictly ascending, when a hint count is below the count before it or above ω, or when a hint byte after the last position is not zero. A Falcon-512 key fails unless its first byte is 0x09 and each of its 512 coefficients is below 12289. A Falcon-512 signature fails unless its first byte is 0x39, and it fails when a coefficient is encoded as -0 or is above 2047, when a bit left over in the last byte of the compressed coefficients is set or when a padding byte is not zero. SLH-DSA has no encoding rule beyond the two lengths.
+
+The hash-type byte is always present. There is no default: 0x00 is not a hash type.
+
+=== The digest ===
+
+All hashes are single SHA256. <code>ser(x)</code> is the consensus serialisation of x, and a script serialises as its compact-size length followed by its bytes.
+
+The digest is SHA256 of the concatenation of:
+
+# SHA256("DogecoinPQSighash") twice
+# 0x00 (epoch)
+# the hash type (1 byte)
+# the transaction version (4 bytes, little endian)
+# the lock time (4 bytes, little endian)
+# unless <code>ANYONECANPAY</code>: SHA256 of every input's outpoint, SHA256 of every spent output's amount (8 bytes each), SHA256 of every spent output's scriptPubKey serialised as a script, SHA256 of every input's sequence
+# if the output type is <code>ALL</code>: SHA256 of every output
+# 0x00 (spend type)
+# if <code>ANYONECANPAY</code>: this input's outpoint, the spent output (amount then script) and the sequence. Otherwise the input index (4 bytes, little endian)
+# if the output type is <code>SINGLE</code>: SHA256 of the output at the input's index. The digest is undefined if there is no such output
+# SHA256 of the script code serialised as a script
+
+The output type is the hash type with bit 0x80 cleared. This differs from BIP341 in the tag, in appending the script code hash where BIP342 appends its extension, and in having no annex, leaf version or code separator position.
+
+A verifier needs every output the transaction spends.
+
+=== The output ===
+
+The script that locks an output to a key is the commitment push, <code>OP_CHECKSIGPQVERIFY</code>, then <code>OP_2DROP</code> repeated to clear the 1 + p + s items with one <code>OP_DROP</code> if that count is odd, then <code>OP_1</code>. That is 39 bytes for Falcon-512, 45 for SLH-DSA, 41 for ML-DSA-44 and 44 for ML-DSA-87.
+
+The script is the scriptPubKey, and the scriptSig that spends it is the pushes of the signature and the public key. The same script is permitted as a P2SH redeem script and that form is not recommended, since its 160-bit hash is weaker than the signatures. P2WSH would bind the script by 256 bits and needs segwit.
+
+=== The scriptSig ===
+
+Where the rule is active and a scriptPubKey, or the redeem script of a P2SH input, contains <code>OP_CHECKSIGPQVERIFY</code> as an opcode, the input fails unless its scriptSig is push only, every push in it is the shortest that carries its data, and exactly one item is on the stack when evaluation ends. This holds whether or not the opcode is executed and whatever the commitment is.
+
+=== Signature operations ===
+
+Each <code>OP_CHECKSIGPQVERIFY</code> counts toward the existing signature operation limits. The count is read from the script's bytes without executing it, as the count for <code>OP_CHECKMULTISIG</code> reads the <code>OP_N</code> before it: when the opcode immediately before is a push of 33 bytes whose first byte names an algorithm in the table, the opcode counts as that algorithm's weight. When it is any other opcode from 0x00 to 0x4e, which are the pushes that carry their data in the script, the opcode counts as 0, since it verifies nothing. Otherwise it counts as 20, and that includes <code>OP_1NEGATE</code> and <code>OP_1</code> to <code>OP_16</code>. A witness script is counted the same way, where there is one.
+
+A scriptSig is counted in the transaction that carries it and a P2SH redeem script in the transaction that spends it, as the existing rules count them. A scriptPubKey's <code>OP_CHECKSIGPQVERIFY</code> is counted in the transaction that spends the output and not in the one that creates it. Its other signature operations are counted where it is created, as now.
+
+The weights follow verification time. On one x86_64 core, parsing the key and the signature each time, a verification takes 1.0 times an ECDSA verification in libsecp256k1 for Falcon-512, 2.5 to 2.7 times for ML-DSA-44, 7.0 to 7.4 for ML-DSA-87 and 15.7 to 16.3 for SLH-DSA. Each figure is the mean over signatures made as specified, and each weight is at or above its figure. An SLH-DSA verification costs more on a hypertree path with longer chains, and a signer picks the path by trying randomizers: the longest chains in 5 of the 7 layers cost 1.19 times the mean for about 2^45 hashes, which is 18.7 to 19.4, and the longest in all 7 cost 1.27 times for about 2^63. SHRINCS is weighed by its stateless signature, which any key can make and which is SLH-DSA over 5 layers. Its verification takes 0.73 times that of SLH-DSA-SHA2-128s, which is 11.5 to 12.0, and the longest chains in all 5 layers cost 1.27 times the mean for about 2^45 hashes, which is 14.6 to 15.2, so its weight is 16. A stateful SHRINCS verification is not measured. For a transaction of single-key spends the block size binds first: 20000 signature operations are 6666 ML-DSA-44 checks or 1000 SLH-DSA checks, where a block holds 260 and 124 such spends. The weights bind for a script that runs the opcode many times over one signature, which leaving the stack as it was allows.
+
+=== Standardness ===
+
+These are relay policy and not consensus.
+
+A spend of a commitment that is not accepted is not relayed (<code>SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PQ</code>).
+
+The script above is a standard scriptPubKey once the opcode is enforced, and for Falcon-512 and SHRINCS only where each is accepted, since before then anyone can spend the output. An input that spends it, or a P2SH input whose scriptSig is push only and ends in exactly that script, may have a scriptSig of up to 8100 bytes where other inputs may be 1650.
+
+== Rationale ==
+
+The commitment is a hash so that the public key stays off the chain until the output is spent, and it carries the algorithm so that the algorithm is part of the script the signature covers.
+
+An unrecognised commitment succeeds so that adding an algorithm tightens the rules and is a soft fork. BIP342 does the same for unknown public key types. The consequence is that an output locked to an algorithm the chain does not accept can be spent in a block without a signature, so wallets must not create one.
+
+Leaving the stack as it was is what makes the opcode a valid redefinition of a NOP. It also lets one script check more than one signature in turn, within the 10000-byte limit on a scriptSig. Two ML-DSA-44 signatures fit: a script of two commitments, each followed by the opcode and its drops, is 81 bytes and spends in a 7514-byte scriptSig, and a 257-byte script that takes any two of three keys spends in 7515. ML-DSA-44 with Falcon-512 spends in 5332 and SLH-DSA with Falcon-512 in 9596. ML-DSA-44 with ML-DSA-87 needs 11019 and SLH-DSA with ML-DSA-44 needs 11780, so neither can be carried in a scriptSig. Of the algorithms accepted off regtest, two ML-DSA-44 signatures are the one pair that fits.
+
+These scripts are valid under the rules above and are not standard. The bare output is not a standard type, and the 8100-byte allowance is for the single-key script, so relay refuses a transaction that creates the bare form and one that spends either form. A script that chooses its keys with <code>OP_IF</code> has a free item, since any nonzero value is true and the scriptSig is then not fixed. The two-of-three script above compares its selector with <code>OP_EQUAL</code>, and a spend with another selector fails.
+
+The opcode does not depend on a witness, so every byte of a spend counts in full against the 1,000,000-byte block and there is no discount. At the one-input, one-output sizes in the test vectors section a block holds about 260 ML-DSA-44 spends, 136 ML-DSA-87 spends or 124 SLH-DSA spends, where it holds about 5200 ECDSA spends of 192 bytes. That is the cost of having no dependency beyond dogecoin/dips#13.
+
+A node cannot refuse to relay the creation of an output locked to an algorithm it does not accept when the output is P2SH, since the commitment is not visible until the spend. It does for the bare form.
+
+The bare form binds the key by the 256-bit commitment and nothing weaker. Its check is counted where it is spent because that is the block whose validation runs the verifier.
+
+The weight cannot be understated. A push immediately before the opcode is the top stack item when the opcode runs, so the commitment that is counted is the commitment that selects the verifier, and any other arrangement counts as the heaviest. A push that names no algorithm counts as 0 because a soft fork may only count more than the rule before it: had it counted as 20, an algorithm defined later could never weigh less than 20. A later algorithm heavier than 20 raises the count for the other arrangements, which is also stricter.
+
+The opcode runs in a witness script as it does in any other, so it is counted there, since a check no limit counts could be repeated without bound. This document does not propose segwit.
+
+The opcode fails after an executed <code>OP_CODESEPARATOR</code>, so the script code is the whole script and a signature commits to all of it. BIP342 commits to the separator's position instead.
+
+The digest follows BIP341 and not BIP143 because it commits to every spent output's amount and script. BIP143 commits to the amount of the input being signed only, so a signer that cannot see the chain can be told false amounts for the other inputs and sign away more in fees than it was shown. An offline signer holding long-term funds is the case this opcode is for. The cost is that it is a new construction where BIP143 is already implemented and tested in this codebase. With <code>SINGLE</code> and no output at the input's index BIP143 hashes a zero outputs hash where this digest is undefined. <code>pqc-opcode</code> implements the BIP143 digest for comparison.
+
+ML-DSA is offered at security categories 2 and 5. ML-DSA-87 costs 3505 bytes more a spend than ML-DSA-44 and has module rank 8 by 7 where ML-DSA-44 has 4 by 4. A quantum algorithm for module lattices claimed in November 2026 is quasi-polynomial in the ring degree and exponential in the rank, and ML-DSA fixes the degree at 256 and raises the rank. ML-DSA-65 is between the two and is not defined. No SLH-DSA parameter set above 128s fits a scriptSig. A later soft fork can define another algorithm byte.
+
+The key and signature are cut at fixed positions so that the same bytes cannot be split across items in a different arrangement.
+
+The verifiers are in the tree and are not a copy of mldsa-native, slhdsa-c or PQClean. That they return the same verdicts as those three is measured and not assumed: xanimo/pqfuzz runs each beside one of them on the same inputs, and the record of that is in the reference implementation section. A run of this kind is a test and not a proof. It does not reach an error in the bound of a final hash comparison unless an input is made with a secret key for it, since any other input that shows one is a forgery, and it says nothing about timing. Those two are checked separately, by a model checker on the compiled comparisons and by a memory checker on the signers with the key marked secret. Memory safety of the verifiers is machine-checked in part, and an audit is not done.
+
+The context string separates these signatures from any other use of the same key, and its version suffix separates them from a later revision of this rule.
+
+The signature is under the transaction's id. Each algorithm has one accepted signature encoding, and <code>pqc-opcode-bip341-inhouse</code> changes signatures a bit at a time and none verifies. The scriptSig around the signature is fixed by consensus: an item pushed with a longer push opcode, an extra item beneath the signature or an opcode that is not a push fails, where for other scripts on this chain relay policy alone refuses them. The rule covers every script that contains the opcode, since one that matched the standard script only would leave any other use of the opcode open. What is left is a different signature made without the key, which is ruled out by strong unforgeability, which FIPS 204 states for ML-DSA and which FIPS 205 and the Falcon specification do not claim, so of the three only ML-DSA holds the id fixed at the signature.
+
+== Test vectors ==
+
+For a transaction of version 1 and lock time 0, signed at input 0.
+
+<pre>
+input 0   outpoint 0000000000000000000000000000000000000000000000000000000000000001:0  sequence ffffffff
+input 1   outpoint 0000000000000000000000000000000000000000000000000000000000000002:1  sequence fffffffe
+output 0  100000000  script 51
+output 1  200000000  script 52
+spent 0   500000000  script a91468f59a99cd674ae62426ae3c45afe7516b13153e87
+spent 1   700000000  script 51
+script code 21021111111111111111111111111111111111111111111111111111111111111111b86d6d6d6d6d6d6d6d6d51
+
+hash type  digest
+01         1623b05dcf045234515d43227a127436a1764d48b4c2fa02a2ca3f0bd640af1a
+02         d71aa94637d964197124fa64bdba58582f67c61187a881a3d8518a08da02d8cd
+03         ecd7a6cbc0fba6e31b7f366838bef5004b9145a906b1053b9ae12c8d9cb2fd44
+81         8cfee54291d5d8499b8f7c33ae3febfb131f010ccb3ca781e307eace06e63259
+82         53231aef6141e021fd28163fdac7c1cddc5d9dbd9328d3ee65b60b2521acc73f
+83         7502bdf5aaecb8cec3faec0bdc7b6a6f7d20ef81471c3a047712f79744ebabc7
+</pre>
+
+Outpoint hashes are shown as transaction ids and serialise byte-reversed. The reference branch pins these six values in <code>digest_vectors</code>, and a separate implementation written from the list above produces the same six.
+
+A one-input, one-output spend of the bare form measures 1662 bytes for Falcon-512, 3844 for ML-DSA-44, 7349 for ML-DSA-87 and 8023 for SLH-DSA. The P2SH form measures 1702, 3886, 7394 and 8069, with scriptSigs of 1615, 3799, 7307 and 7982.
+
+== Backwards compatibility ==
+
+A node that does not enforce the rule sees <code>OP_NOP9</code> and accepts every block an enforcing node accepts. It does not relay or mine spends of these outputs under default policy, since it discourages upgradable NOPs. Every block file of a synced mainnet node to height 6484136 was scanned and <code>OP_NOP9</code> appears as an opcode in no input or output script, which does not cover the redeem script of an unspent P2SH output.
+
+Before the rule is enforced the opcode is <code>OP_NOP9</code>, and a block can spend an output locked with it without a signature. A wallet must not fund one until enforcement is buried, and should sign with a new key, verify the signature and check the commitment before funding an output locked to it.
+
+== After activation ==
+
+Until the threshold is met the rule is withdrawn by not signalling for it, and dogecoin/dips#13 sets a height after which it cannot lock in.
+
+After activation the rule cannot be withdrawn by a soft fork. A node that stopped enforcing the opcode would accept a spend of any of these outputs without a signature, so the outputs that exist then are honoured for as long as the chain is.
+
+Three things can change by soft fork afterwards. An algorithm byte can be defined, since an unrecognised commitment succeeds. Relay can stop accepting new outputs locked to an algorithm, which is policy. A further condition can be put on spends of an algorithm's outputs. No rule here disables an algorithm, and moving off one is by spending to an output locked to another.
+
+A weakened algorithm does not expose an output at rest. The output carries a hash of the key, and the key is first published in the spend. The outputs at risk are those whose key an earlier spend has published and those being spent, between broadcast and confirmation. A key that is used for one output is not public while it holds funds.
+
+<code>pqc-checksigpq</code> at e02d085bb3 has a rule of the third kind for P2SH outputs: a spend needs an earlier, buried claim that commits to the redeem script and to a destination, and it can pay that destination only. Its test <code>pqrescue-falcon.py</code> moves an output locked to Falcon-512 this way on a chain that does not accept Falcon-512, and a spend to another destination is refused. The rule is on regtest only, does not cover the bare form, and is not proposed here.
+
+== Reference implementation ==
+
+<pre>
+https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341                   d005db065d   PQClean verifiers, P2SH form, not proposed
+https://github.com/xanimo/dogecoin/tree/pqc-opcode                          e3e8517150   the BIP143 digest, not proposed
+https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-bare              4413e1c7c3   PQClean verifiers, bare output, not proposed
+https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-inhouse           ded8d547c8   verifiers written for this tree, bare output
+https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-strict            8f24c53746   the same, with the scriptSig and separator rules
+https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-mldsa87           9b69403389   the same, with ML-DSA-87
+https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-expiry            e2d961b142   the same, with activation by flag 0x40 as in dogecoin/dips#13
+https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-hybrid            6704686f97   the same, with the optional ECDSA check and the low S rule, not proposed
+https://github.com/xanimo/dogecoin/tree/pqc-opcode-bip341-initpq-when-run   131cc0f9f1   pqc-opcode-bip341-expiry with witness scripts counted and no weight for a push that names no algorithm and SHRINCS as draft BIP 363, weighed at 16
+</pre>
+
+The verifiers proposed are the ones written for this tree, from <code>pqc-opcode-bip341-inhouse</code> on. They have had no audit and no review from outside the project. The first three branches use PQClean's, with SLH-DSA patched from the round 3 SPHINCS+ code to FIPS 205, and are not proposed since PQClean is archived and not maintained. Falcon-512 is checked against the round 3 submission's known-answer tests and the other two against the NIST ACVP vectors. <code>pqc-opcode-bip341-inhouse</code> replaces all three with code written for this tree and removes PQClean. Its verdicts on altered ML-DSA-44 and Falcon-512 signatures, keys and messages were recorded while each equalled PQClean's. It also takes the commitment byte 0x04, for SHRINCS on regtest. Only <code>pqc-opcode-bip341-strict</code> enforces the scriptSig rule and the separator rule, in the cases <code>scriptsig_is_fixed</code> and <code>codeseparator</code>. Only <code>pqc-opcode-bip341-mldsa87</code> takes ML-DSA-87, which it checks against the NIST ACVP vectors as it does ML-DSA-44.
+
+The harness and its record are https://github.com/xanimo/pqfuzz at f3d236b. At e2d961b142 each verifier was run beside a second implementation on the same inputs under libFuzzer with AddressSanitizer and UndefinedBehaviorSanitizer for 28800 seconds, and a differing verdict stops the run. ML-DSA-44 and ML-DSA-87 were compared with mldsa-native at dc29c507 over 57154298 and 27840497 inputs, Falcon-512 with PQClean at 0586a82 over 74138711 and SLH-DSA with slhdsa-c at 4d41884 over 15099607. No verdict differed. ML-DSA key generation and signing were compared byte for byte with mldsa-native over 1162323 and 575933 seeds and no output differed. The inputs kept by the run reach every line of the four verify functions but one, and every branch but six, each of which is a length check that an earlier check or the harness makes unreachable.
+
+Twelve changes were made to copies of the verifiers, which are two to the ML-DSA hint decoding, one to the ML-DSA bound on z, three to the Falcon-512 signature decoding, two to the Falcon-512 bit reader and four to SLH-DSA, and eleven were reported. One of the two to the bit reader changes no verdict and reads one byte past the signature, and AddressSanitizer reports it on 9 of the 268 inputs kept by the run. The twelfth leaves the last byte of the SLH-DSA root out of the final comparison and was not reported in 1940021 inputs. The root is hashed into the message digest, so an input that tells that verifier from a correct one is a forgery against 120 bits for anyone without the secret key, and no input made without it finds the change. The holder of a secret key can make one by signing under its own key with a byte of the root changed. Of 16 such inputs, one for each byte, both verifiers refuse all 16 and the changed verifier accepts the one with the last byte changed. The Wycheproof ML-DSA verify vectors at cb2308fa39 pass, 180 of 180 for ML-DSA-44 and 241 of 241 for ML-DSA-87.
+
+The reference for SHRINCS is Python, so the verifier at 96527b1685 was run alone under the same sanitizers and its verdicts were compared with the reference's afterwards. It ran 706667386 inputs in 28800 seconds and 575528619 in a second run that was stopped at 23506 of 28800 seconds, with no crash. The reference gives the same verdict on the 2570 inputs kept, of which it accepts 1054, and on 10580 cases generated with it. Of 22 changes made to copies of the verifier 19 were reported, which include the root compared in 15 bytes of 16, and the other three change no verdict.
+
+Falcon-512 and SLH-DSA key generation and signing were compared byte for byte with PQClean and slhdsa-c for 28800 seconds over 110852 and 12674 inputs, and no output differed. The inputs kept by every run, the Wycheproof vectors, the Falcon round 3 known answers and the SLH-DSA ACVP vectors also pass when built with gcc 13.3 and as a 32-bit build. The runs were on one x86 machine. The inputs kept by the verify runs and the Wycheproof vectors give the same verdicts on s390x under qemu, which is big-endian. The inputs kept by every run, those kept by the SHRINCS runs and the same vectors and known answers give the same results on an arm64 machine built with Apple clang 21, where nothing was fuzzed.
+
+Four things are checked other than by running inputs, and <code>checks/REPORT.md</code> in pqfuzz has the commands and output. Binsec finds no path through the compiled ML-DSA-44, ML-DSA-87 and SLH-DSA verifiers, built with gcc and clang at -O2, where the result differs from equality of all 32, 64 or 16 bytes of the final comparison. ESBMC proves <code>MLDSA44Verify</code> and <code>MLDSA87Verify</code> free of out-of-bounds and invalid pointer accesses for every input, with the hash functions replaced by stubs and the two hash-driven loops bounded. For SLH-DSA it proves each function on the verify path alone and for Falcon-512 the key decoding and the hash to a point, and the rest of those two verifiers is argued in writing and not machine-checked. With the secret key and the signing randomness marked undefined, and the rejection outcomes and the values that are in the signature or follow from it marked public, Valgrind reports no branch or address that depends on a secret in the four signers, and only the coefficient redraw in Falcon key generation, over five runs of each. Binsec proves the same of the emulated floating point in <code>falcon512_fpr.cpp</code> on every path. These are on x86_64, and the hash functions are in none of them. The Binsec runs and the ESBMC runs were repeated on a second machine with the same verdicts.
+
+<code>checksigpq_tests</code> is 18 cases on the first branch and 16 on the second, and <code>checksigpq_chain_tests</code> is 6 on each. The functional tests <code>checksigpq.py</code>, <code>checksigpq-activation.py</code>, <code>checksigpq-signalling.py</code> and <code>checksigpq-falcon.py</code> pass on both. An independent build and regtest run of both branches at earlier heads is recorded in the discussion. Those two branches predate the bare form: the script is not standard as a scriptPubKey there, and its check is counted where the output is created as well as where it is spent.
+
+== What this document does not yet specify ==
+
+Activation. The branches enforce from a configured height or by signalling with flag 0x40 in the base version. dogecoin/dips#13 reserves that flag and specifies the count, the lock-in period, the expiry height and what created blocks signal, and <code>pqc-opcode-bip341-expiry</code> implements them for this opcode. Only regtest configures any of these. dogecoin/dips#13 proposes the lock-in period and the start and expiry heights, and no branch configures them. A created block signals by default from the start height, and <code>-signalchecksigpq=0</code> turns that off.
+
+Addresses, key derivation and wallet storage. They are specified in <code>dip-xanimo-pqwallet.mediawiki</code> at https://github.com/dogecoin/dips/pull/15, which requires this document.
+
+Outputs locked to ECDSA keys. This document changes no rule for them and takes no position on those whose key is already published.
+
+== Open questions for discussion ==
+
+Whether Falcon-512 is accepted outside regtest once FIPS 206 is final. Falcon-512 signing uses floating point arithmetic and a Gaussian sampler, and the signer on the reference branch has been compared with PQClean's for 28800 seconds. Its timing has been tested with Valgrind over a few signings and proved constant only for the floating point emulation. This document does not propose Falcon-512 for mainnet.
+
+Whether an output should be able to require an ECDSA signature as well. One script can check both: the script above with its final <code>OP_1</code> replaced by <code>OP_DUP OP_HASH160</code>, a 20-byte key hash and <code>OP_EQUALVERIFY OP_CHECKSIG</code>, spent by the ECDSA signature and public key pushed beneath the post-quantum ones. It is valid under the rules above and is not standard. A spend then needs a forgery in both schemes, which covers a classical break of an algorithm standardised in 2024, at about 106 bytes a spend. The ECDSA signature is over the existing digest of the same script. Two post-quantum signatures of different families fit in one script only with Falcon-512, so this is the one form there is, with the algorithms accepted off regtest, that needs a forgery in two unrelated schemes.
+
+<code>pqc-opcode-bip341-hybrid</code> implements it as an option. The script is standard for each algorithm wherever the single-key script is, and a one-input, one-output spend measures 3950 bytes for ML-DSA-44, 7455 for ML-DSA-87, 8129 for SLH-DSA and 1769 for Falcon-512. It adds one consensus rule. An ECDSA signature with S negated is valid for the same key, and relay refuses it where a block does not, so the scriptSig of such a script would not be fixed. On that branch a script that contains the opcode is evaluated with the low S rule while the opcode is enforced, and the negated signature fails. A script that puts <code>OP_CHECKMULTISIG</code> beside the opcode still has a free dummy item, which the branch does not close. This document does not adopt the script or the rule.
+
+== References ==
+
+* FIPS 204, Module-Lattice-Based Digital Signature Standard
+* FIPS 205, Stateless Hash-Based Digital Signature Standard
+* Lyubashevsky for the CRYSTALS team, Anthropic's quantum lattice algorithm, NIST pqc-forum, 30 November 2026, https://groups.google.com/a/list.nist.gov/g/pqc-forum/c/No-cfdfij_M
+* BIP143, Transaction Signature Verification for Version 0 Witness Program
+* BIP341, Taproot: SegWit version 1 spending rules
+* BIP342, Validation of Taproot Scripts
+
+== Copyright ==
+
+This document is licensed under the 2-clause BSD license.
