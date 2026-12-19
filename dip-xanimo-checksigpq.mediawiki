@@ -221,7 +221,7 @@ Four things are checked other than by running inputs, and <code>checks/REPORT.md
 
 Activation. The branches enforce from a configured height or by signalling with flag 0x40 in the base version. dogecoin/dips#13 reserves that flag and specifies the count, the lock-in period, the expiry height and what created blocks signal, and <code>pqc-opcode-bip341-expiry</code> implements them for this opcode. Only regtest configures any of these. dogecoin/dips#13 proposes the lock-in period and the start and expiry heights, and no branch configures them. A created block signals by default from the start height, and <code>-signalchecksigpq=0</code> turns that off.
 
-Addresses, key derivation and wallet storage. They are specified in <code>dip-xanimo-pqwallet.mediawiki</code>, which requires this document.
+Addresses, key derivation and wallet storage. They are specified in <code>dip-xanimo-pqwallet.mediawiki</code> at https://github.com/dogecoin/dips/pull/15, which requires this document.
 
 Outputs locked to ECDSA keys. This document changes no rule for them and takes no position on those whose key is already published.
 
