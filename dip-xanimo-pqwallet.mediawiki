@@ -1,0 +1,131 @@
+<pre>
+  DIP: (unassigned, do not self-assign; editor will number)
+  Layer: Applications
+  Title: Wallet keys and addresses for OP_CHECKSIGPQVERIFY
+  Author: xanimo <bluezr@dogecoin.com>
+          edtubbs <ed@dogecoin.com>
+          Michi Lumin <michi@dogecoin.com>
+  Comments-URI: (to be assigned)
+  Status: Draft
+  Type: Standards Track
+  Created: 2026-12-18
+  License: BSD-2-Clause
+  Requires: dogecoin/dips#12
+  Replaces: (none)
+</pre>
+
+Draft for discussion. This specifies how a wallet derives the post-quantum keys of dogecoin/dips#12 from the BIP39 seed that its secp256k1 keys come from, the address of an output locked to one, and what the wallet stores. Nothing here is consensus. The number of the path's first level is open and listed as such at the end.
+
+== Abstract ==
+
+One BIP39 mnemonic and passphrase give a 64-byte seed. BIP32 makes the secp256k1 master key from it with HMAC-SHA512 keyed <code>Bitcoin seed</code>, and this document makes a second master node from the same seed with HMAC-SHA512 keyed <code>Dogecoin PQ seed</code>. Post-quantum keys are derived from that node along <code>m/purpose'/coin'/alg'/account'/change'/index'</code> with every step hardened, and there is no extended public key. The address of an output is the Bech32m encoding of its 33-byte commitment under <code>dpq</code>, <code>tdpq</code> or <code>rdpq</code>.
+
+== Motivation ==
+
+dogecoin/dips#12 defines the opcode, the output and the commitment and leaves keys to the wallet. A key made at random is lost with the wallet file, and a wallet that already restores its secp256k1 keys from a mnemonic should restore its post-quantum keys from the same words. The output of dogecoin/dips#12 has no Base58 form, so it needs an address.
+
+== Specification ==
+
+=== The seed ===
+
+The seed is the 64 bytes of BIP39: PBKDF2-HMAC-SHA512 over the mnemonic in NFKD with the salt <code>mnemonic</code> followed by the passphrase in NFKD, for 2048 rounds. It is the single input of both trees.
+
+The secp256k1 master key is that of BIP32, which is HMAC-SHA512 keyed with the ASCII string <code>Bitcoin seed</code> over the seed.
+
+The post-quantum master node is HMAC-SHA512 keyed with the ASCII string <code>Dogecoin PQ seed</code> over the seed. Its first 32 bytes are the key and its last 32 the chain code.
+
+The passphrase is part of the seed, so a wallet that takes one takes it for both trees. A wallet that made one master with the passphrase and the other without would restore the keys of one tree only.
+
+=== The path ===
+
+Derivation is hardened only, after SLIP-0010 for ed25519. Child i of a node, for i below 2^31, is HMAC-SHA512 keyed with the chain code over the byte 0x00, the key and i + 2^31 as 4 bytes big-endian, split as the master node is.
+
+A key is at <code>m/purpose'/coin'/alg'/account'/change'/index'</code>. <code>coin</code> is 3, which is Dogecoin in SLIP-0044. <code>alg</code> is the algorithm byte of dogecoin/dips#12. <code>account</code> and <code>change</code> are those of BIP44, and <code>change</code> is 0 for an address given out and 1 for change. <code>index</code> counts from 0 for each algorithm.
+
+None of the algorithms derives a child public key from a parent public key, so there is no extended public key and a wallet that holds no secret cannot derive the next address. It can be given commitments in advance, which are 33 bytes each and publish no key.
+
+=== The key at a node ===
+
+The key pair of an algorithm at a node is generated from the first 48 bytes of HMAC-SHA512 keyed with the chain code over the byte 0x01, the key and the algorithm byte.
+
+ML-DSA reads the first 32 as the seed of ML-DSA.KeyGen_internal. SLH-DSA reads the 48 as SK.seed, SK.prf and PK.seed of slh_keygen_internal. Falcon-512 is the key generation of the Falcon reference code with its SHAKE256 generator seeded with the 48 bytes, which is the key PQClean's falcon-512 gives when those are its random bytes. SHRINCS reads them as SK.seed, SK.prf and PK.seed, and its stateful tree is unbalanced of depth 1, which is the smallest that draft BIP 363 allows. Another tree over the same seed is another key.
+
+A SHRINCS key derived this way signs with the stateless signature only: the count of stateful signatures made is not in the seed, so a wallet restored from it would reuse a depth.
+
+=== The address ===
+
+An address for the output is the Bech32m encoding of BIP350 of the 33-byte commitment, with the prefix <code>dpq</code> on mainnet, <code>tdpq</code> on testnet and <code>rdpq</code> on regtest. The data is the commitment alone, regrouped into values of 5 bits with zero padding, and there is no version before it, so the string is 63 characters on mainnet and is not a witness address of BIP173 or BIP350. A decoder rejects data that is not 33 bytes and padding that is not zero.
+
+The sender builds the script of dogecoin/dips#12 from the commitment.
+
+A wallet must not give out an address, and must not pay one, until the rule of dogecoin/dips#12 is active, since before then anyone can spend such an output. It must not pay an address whose algorithm byte it does not know or the chain does not accept.
+
+=== What the wallet stores ===
+
+For each key given out or derived ahead the wallet stores the commitment, the algorithm, the chain, the index, the public key and which master the key is derived from. That record holds no secret, so a locked wallet still counts its outputs. For each algorithm and chain under a master it also stores how many keys are given out or paid.
+
+An encrypted wallet also stores, for each key, a record encrypted as its private keys are, from which the key pair is made again without the derivation. For Falcon-512 the record holds the secret key, since its key generation is the slow one. For ML-DSA it holds the 32 bytes that ML-DSA.KeyGen_internal reads, and for SLH-DSA and SHRINCS the 48 bytes. The record is a cache: a wallet that has lost it derives the key from the seed and checks it against the stored public key.
+
+=== Keys derived ahead and change ===
+
+A wallet keeps a number of keys of each algorithm and chain derived past the last one given out or paid, and a key derived ahead counts as given out once an output pays it. A wallet restored from its seed then finds the outputs of addresses given out after the backup, that many past the last one paid. The number is the wallet's to choose, and it derives the keys while it is unlocked.
+
+A transaction that spends an output locked to a post-quantum key pays its change to the next key of chain 1 of the algorithm of one of the outputs it spends. Asking for that key does not give it out, and its output counts it once the transaction is in the wallet.
+
+=== Backups ===
+
+A wallet's encryption and a backup's stay AES-256, and this document adds no post-quantum layer to either. Nothing in them is a public-key operation: the key is derived from a passphrase with a hash function, and Grover's algorithm leaves AES-256 at 128 bits.
+
+== Rationale ==
+
+A second HMAC key over the same seed makes the two trees independent, so neither master is computable from the other, and a signer that leaks a post-quantum node leaks no secp256k1 key.
+
+The algorithm is a level of the path and also an input of the key seed. The level keeps the indexes of each algorithm apart, and the input means two algorithms asked for the same node still get unrelated seeds.
+
+Every level is hardened since no level has public derivation to lose.
+
+The cached record is encrypted and not derived from anything public, so it adds nothing an attacker with the wallet file can use before breaking the wallet's own encryption.
+
+== Reference implementation ==
+
+<pre>
+https://github.com/xanimo/dogecoin/tree/review/pq-consensus    131cc0f9f1   the reference branch of dogecoin/dips#12
+https://github.com/xanimo/dogecoin/tree/review/pq-bip39        ca5ff30e41   the same, with the five commits of dogecoin/dogecoin#3870
+https://github.com/xanimo/dogecoin/tree/review/pq-hd-address   6efce9ffd0   the same, with the derivation, the address and the RPCs that take it
+https://github.com/xanimo/dogecoin/tree/review/pq-wallet       cee1187029   the same, with the wallet
+https://github.com/xanimo/dogecoin/tree/review/pq-lookahead    dc10612a65   the same, with keys derived ahead and change to a post-quantum key
+https://github.com/xanimo/dogecoin/tree/review/pq-change       e476ee787c   the same, with change at chain 1 and no address before the opcode is enforced
+</pre>
+
+The second is f5f68e3b4c to 4dbd99fdd2 of dogecoin/dogecoin#3870 picked onto the first, which conflicted in <code>configure.ac</code> only. The mnemonic is read in a build configured <code>--enable-experimental --with-bip39</code>.
+
+<code>test_dogecoin</code> is 370 cases on the first branch, 372 on the second, 375 on the third and 377 on the fourth, and without <code>--with-bip39</code> the fourth is 374. The fifth and sixth are 377 and 374 as the fourth is. The functional tests <code>checksigpq*.py</code> are 6 on the first two, 7 on the third and 8 from the fourth on, and all pass. <code>pqkeys_tests</code> has the BIP350 vectors. <code>pq_key_bip39_seed</code> checks the key of each of the five algorithms at index 0 against the seed of a mnemonic with a passphrase, checks that the seed without the passphrase gives other keys, and reads each key back from its cached record. <code>checksigpq-wallet.py</code> compares addresses with <code>pqkeygen</code> at the path, pays them from another wallet and spends them, before and after the wallet is encrypted. On the sixth branch <code>pq_key_path</code> and <code>checksigpq-wallet.py</code> check the change key against <code>m/44'/3'/alg'/0'/1'/0'</code>, and <code>checksigpq-signalling.py</code> asks for an address one block before the opcode is enforced and after it. The fifth branch derives 5 keys ahead unless <code>-pqlookahead</code> says otherwise. The builds have no GUI, so the Qt code of dogecoin/dogecoin#3870 is not compiled.
+
+A wallet with no mnemonic uses its 32-byte HD master key as the seed. dogecoin/dogecoin#3870 takes a mnemonic through the Qt dialog only, so the functional test runs on a wallet without one and the mnemonic is covered by the unit test.
+
+dogecoin/dogecoin#3870 passed no passphrase to the seed in f5f68e3b4c and marked it to do. At 4dbd99fdd2 it passes the extra word wherever the wallet makes the seed, and the post-quantum master takes the same call.
+
+== What this document does not yet specify ==
+
+The number of <code>purpose</code>. The reference branch uses 44, which is the constant its secp256k1 path uses, and the two trees cannot collide since their masters differ. A number of its own would be this document's once it has one.
+
+Accounts. The reference branch derives at account 0 only.
+
+Watching without a secret. Commitments given in advance are described above and no format for a list of them is specified.
+
+Stateful SHRINCS signatures, which need a count kept outside the seed.
+
+== References ==
+
+* dogecoin/dips#12, OP_CHECKSIGPQVERIFY
+* dogecoin/dogecoin#3870, BIP39/44 seedphrase and keypath import
+* BIP32, Hierarchical Deterministic Wallets
+* BIP39, Mnemonic code for generating deterministic keys
+* BIP44, Multi-Account Hierarchy for Deterministic Wallets
+* BIP350, Bech32m format for v1+ witness addresses
+* SLIP-0010, Universal private key derivation from master private key
+* SLIP-0044, Registered coin types for BIP-0044
+
+== Copyright ==
+
+This document is licensed under the 2-clause BSD license.
